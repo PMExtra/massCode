@@ -15,7 +15,7 @@ Install the Chrome version from the [Chrome Web Store](https://chromewebstore.go
 
 ## Enable The Local API
 
-The Clipper talks to massCode through the local Integration API.
+The Clipper talks to massCode through the local [Integration API](/documentation/integration-api).
 
 1. Open massCode.
 2. Open **Preferences**.

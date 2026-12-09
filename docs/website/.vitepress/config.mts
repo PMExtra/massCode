@@ -209,6 +209,7 @@ export default defineConfig({
             { text: 'Sync', link: '/documentation/sync' },
             { text: 'Imports', link: '/documentation/imports' },
             { text: 'Clipper', link: '/documentation/clipper' },
+            { text: 'Integration API', link: '/documentation/integration-api' },
             { text: 'Appearance', link: '/documentation/themes' },
           ],
         },

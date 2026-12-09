@@ -213,14 +213,14 @@ function restoreSavedSpace() {
   if (savedSpaceId && savedSpaceId !== 'code') {
     const space = getSpaceDefinitions().find(s => s.id === savedSpaceId)
     if (space) {
-      router.replace(space.to)
+      return router.replace(space.to)
     }
   }
 }
 
 async function init() {
   registerIPCListeners()
-  restoreSavedSpace()
+  const restoringSpace = restoreSavedSpace()
   useActivityTracker()
   useCopyTracker()
   if (!isSponsored.value) {
@@ -228,6 +228,12 @@ async function init() {
   }
   showWhatsNewOnce()
   checkVaultHealth()
+  // Main держит deep links (в том числе из HTTP API) в очереди до этого сигнала.
+  // Сигнал ждёт стартовую навигацию и восстановление space, иначе
+  // router.replace завершится после deep link и уведёт из Code space.
+  void Promise.allSettled([restoringSpace, router.isReady()]).then(() =>
+    ipc.invoke('system:deep-link-ready', null),
+  )
 }
 
 if (window.location.hash !== '#/http-console')

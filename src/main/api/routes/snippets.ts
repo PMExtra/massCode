@@ -4,6 +4,7 @@ import type {
   SnippetsResponse,
 } from '../dto/snippets'
 import Elysia from 'elysia'
+import { dispatchDeepLink } from '../../deepLinks'
 import { useStorage } from '../../storage'
 import {
   commonAddResponse,
@@ -127,6 +128,57 @@ app
     {
       response: {
         200: 'snippetItemResponse',
+        404: commonMessageResponse,
+      },
+      detail: {
+        tags: ['Snippets'],
+      },
+    },
+  )
+  // Открытие сниппета в главном окне (для launcher-расширений)
+  .post(
+    '/:id/open',
+    ({ params, query, status }) => {
+      if (query.contentId !== undefined && query.contentIndex !== undefined) {
+        return status(400, {
+          message: 'Use either contentId or contentIndex, not both',
+        })
+      }
+
+      const storage = useStorage()
+      const snippet = storage.snippets.getSnippetById(Number(params.id))
+
+      if (!snippet) {
+        return status(404, { message: 'Snippet not found' })
+      }
+
+      const content
+        = query.contentId !== undefined
+          ? snippet.contents.find(item => item.id === query.contentId)
+          : snippet.contents[query.contentIndex ?? 0]
+
+      if (
+        !content
+        && (query.contentId !== undefined || query.contentIndex !== undefined)
+      ) {
+        return status(404, { message: 'Snippet content not found' })
+      }
+
+      const url = new URL('masscode://goto')
+      url.searchParams.set('snippetId', String(snippet.id))
+      if (content) {
+        url.searchParams.set('contentId', String(content.id))
+      }
+
+      dispatchDeepLink(url.toString())
+
+      return { message: 'Snippet opened' }
+    },
+    {
+      query: 'snippetsOpenQuery',
+      response: {
+        200: commonMessageResponse,
+        400: commonMessageResponse,
         404: commonMessageResponse,
       },
       detail: {

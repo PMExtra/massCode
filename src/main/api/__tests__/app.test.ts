@@ -142,6 +142,7 @@ describe('local API security policy', () => {
   it.each([
     ['GET', '/snippets', 200],
     ['GET', '/snippets/1', 404],
+    ['POST', '/snippets/1/open', 404],
   ])(
     'accepts an Integration API token on %s %s for external extensions',
     async (method, pathname, status) => {
