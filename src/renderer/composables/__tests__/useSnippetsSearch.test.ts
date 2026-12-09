@@ -494,6 +494,68 @@ it('keeps the mounted Code record when typing invalidates a guarded refresh duri
   expect(snippets.selectedSnippet.value).toEqual(before)
 })
 
+it('reloads a GET that raced with a confirmed content save', async () => {
+  const { snippets, getSnippetsById } = await setup({ snippetId: 1 })
+  await snippets.refreshSelectedSnippet()
+  let finishGet!: (value: Awaited<ReturnType<typeof getSnippetsById>>) => void
+  getSnippetsById.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishGet = resolve
+    }),
+  )
+  getSnippetsById.mockResolvedValueOnce({
+    data: {
+      id: 1,
+      name: 'Selected snippet',
+      tags: [],
+      contents: [
+        { id: 10, label: 'Fragment 1', language: 'text', value: 'saved' },
+      ],
+    },
+  })
+  const refresh = snippets.refreshSelectedSnippet()
+  await snippets.updateSnippetContent(1, 10, { value: 'saved' })
+  finishGet({
+    data: {
+      id: 1,
+      name: 'Selected snippet',
+      tags: [],
+      contents: [
+        { id: 10, label: 'Fragment 1', language: 'text', value: 'stale' },
+      ],
+    },
+  })
+  await refresh
+  expect(getSnippetsById).toHaveBeenCalledTimes(3)
+  expect(snippets.displayedSnippetContent.value?.value).toBe('saved')
+})
+
+it('keeps a GET that raced with a save of another snippet', async () => {
+  const { snippets, getSnippetsById } = await setup({ snippetId: 1 })
+  await snippets.refreshSelectedSnippet()
+  let finishGet!: (value: Awaited<ReturnType<typeof getSnippetsById>>) => void
+  getSnippetsById.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishGet = resolve
+    }),
+  )
+  const refresh = snippets.refreshSelectedSnippet()
+  await snippets.updateSnippetContent(2, 20, { value: 'other' })
+  finishGet({
+    data: {
+      id: 1,
+      name: 'Selected snippet',
+      tags: [],
+      contents: [
+        { id: 10, label: 'Fragment 1', language: 'text', value: 'fresh' },
+      ],
+    },
+  })
+  await refresh
+  expect(getSnippetsById).toHaveBeenCalledTimes(2)
+  expect(snippets.displayedSnippetContent.value?.value).toBe('fresh')
+})
+
 describe('snippet fragment order', () => {
   async function setupFragments() {
     const context = await setup({ snippetId: 1 })

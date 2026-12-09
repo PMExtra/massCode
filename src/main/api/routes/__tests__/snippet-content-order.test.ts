@@ -46,3 +46,28 @@ describe('snippet fragment order route', () => {
     expect(context.reorder).not.toHaveBeenCalled()
   })
 })
+
+describe('snippet content update route', () => {
+  function updateContent() {
+    return new Elysia().use(snippets).handle(
+      new Request('http://localhost/snippets/1/contents/2', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ value: 'edited' }),
+      }),
+    )
+  }
+
+  // Autosave retries only 503: a cloud placeholder or a file locked by the
+  // sync client must not surface as a final 500.
+  it.each([
+    ['CLOUD_FILE_NOT_DOWNLOADED', 503],
+    ['EBUSY', 503],
+    ['UNKNOWN', 500],
+  ])('maps %s to %s', async (code, status) => {
+    context.update.mockImplementation(() => {
+      throw new Error(`${code}: unavailable`)
+    })
+    expect((await updateContent()).status).toBe(status)
+  })
+})
