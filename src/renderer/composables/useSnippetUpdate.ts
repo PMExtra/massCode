@@ -35,6 +35,9 @@ const contentUpdateTimers = ref<Map<string, ReturnType<typeof setTimeout>>>(
 )
 const inFlightContentKeys = ref<Set<string>>(new Set())
 const inFlightContentUpdates = new Map<string, Promise<void>>()
+// Payload, который уже ушёл в PATCH, но ещё не попал в запись сниппета:
+// он свежее записи, пока сохранение не завершилось.
+const inFlightContentData = new Map<string, SnippetContentsAdd>()
 const retryAttemptsByKey = ref<Map<string, number>>(new Map())
 
 function nextRetryDelay(key: string): number {
@@ -106,6 +109,7 @@ function flushContentUpdate(key: string): Promise<void> {
 
   updateContentQueue.value.delete(key)
   inFlightContentKeys.value.add(key)
+  inFlightContentData.set(key, update.data)
 
   const saving = (async () => {
     let failed = false
@@ -130,6 +134,7 @@ function flushContentUpdate(key: string): Promise<void> {
     finally {
       inFlightContentKeys.value.delete(key)
       inFlightContentUpdates.delete(key)
+      inFlightContentData.delete(key)
       const queued = updateContentQueue.value.get(key)
       if (queued && (!failed || shouldRetry || queued !== update)) {
         scheduleContentUpdate(
@@ -204,7 +209,7 @@ function addToUpdateContentQueue(
 
 function getPendingContentUpdate(snippetId: number, contentId: number) {
   const key = getContentUpdateKey(snippetId, contentId)
-  return updateContentQueue.value.get(key)?.data
+  return updateContentQueue.value.get(key)?.data ?? inFlightContentData.get(key)
 }
 
 function isContentUpdateBusy(snippetId: number, contentId: number) {

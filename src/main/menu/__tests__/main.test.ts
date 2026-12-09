@@ -613,6 +613,29 @@ it.each([false, true])(
   },
 )
 
+it.each([
+  [undefined, true],
+  [true, true],
+  [false, false],
+])(
+  'enables Code Normalize Line Breaks for canNormalizeLineBreaks=%s',
+  async (canNormalizeLineBreaks, expected) => {
+    const { createMainMenu } = await import('../main')
+    const context = createNotesContext()
+    context.editor.kind = 'code'
+    context.editor.canNormalizeLineBreaks = canNormalizeLineBreaks
+    buildFromTemplate.mockClear()
+    createMainMenu(context)
+    const template = buildFromTemplate.mock.calls[0]![0] as Array<{
+      submenu?: Array<{ label?: string, enabled?: boolean }>
+    }>
+    const normalize = template
+      .flatMap(item => item.submenu ?? [])
+      .find(item => item.label === 'menu:editor.normalizeTerminalOutput')
+    expect(normalize?.enabled).toBe(expected)
+  },
+)
+
 it.each([true, false])(
   'uses actual secondary sidebar visibility (%s) for the menu checkbox',
   async (open) => {

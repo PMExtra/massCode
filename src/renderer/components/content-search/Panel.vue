@@ -1,19 +1,36 @@
 <script setup lang="ts">
 import { i18n } from '@/electron'
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Layers, Search, X } from 'lucide-vue-next'
+
+type Scope = 'fragment' | 'snippet'
 
 interface Props {
   count: number
   currentIndex: number
+  // Задана — показывается переключатель области поиска (стопка фрагментов).
+  scope?: Scope
 }
 
-defineProps<Props>()
+const props = defineProps<Props>()
 
 const emit = defineEmits<{
-  close: []
-  next: []
-  previous: []
+  'close': []
+  'next': []
+  'previous': []
+  'update:scope': [value: Scope]
 }>()
+
+const scopeTooltip = computed(() =>
+  i18n.t(
+    props.scope === 'snippet'
+      ? 'contentSearch.scopeFragment'
+      : 'contentSearch.scopeSnippet',
+  ),
+)
+
+function toggleScope() {
+  emit('update:scope', props.scope === 'snippet' ? 'fragment' : 'snippet')
+}
 
 const query = defineModel<string>({ default: '' })
 const shouldFocus = ref(true)
@@ -74,6 +91,16 @@ defineExpose({ focusInput })
     >
       {{ count ? currentIndex + 1 : 0 }} / {{ count }}
     </UiText>
+    <UiActionButton
+      v-if="scope"
+      :class="scope === 'snippet' && 'bg-accent text-accent-foreground'"
+      :tooltip="scopeTooltip"
+      :aria-label="i18n.t('contentSearch.scopeSnippet')"
+      :aria-pressed="scope === 'snippet'"
+      @click="toggleScope"
+    >
+      <Layers class="size-3.5" />
+    </UiActionButton>
     <UiActionButton
       :disabled="!count"
       :tooltip="i18n.t('contentSearch.previous')"

@@ -13,7 +13,9 @@
   "contentSearch": {
     "placeholder": "Find in content",
     "previous": "Previous match",
-    "next": "Next match"
+    "next": "Next match",
+    "scopeSnippet": "Search in All Fragments",
+    "scopeFragment": "Search in Current Fragment"
   },
   "commandPalette": {
     "title": "Command Palette",
@@ -996,7 +998,15 @@
   "snippet": {
     "untitled": "Untitled snippet",
     "selectedMultiple": "{{count}} Snippets Selected",
-    "noSelected": "No Snippet Selected"
+    "noSelected": "No Snippet Selected",
+    "fragments": {
+      "showVertically": "Show Fragments Vertically",
+      "showAsTabs": "Show Fragments as Tabs",
+      "moveUp": "Move Up",
+      "moveDown": "Move Down",
+      "select": "Go to Fragment",
+      "reorder": "Drag to reorder, or press ↑ / ↓"
+    }
   },
   "notes": {
     "untitled": "Untitled note",
@@ -1402,7 +1412,9 @@
     "search": "Search",
     "searchIn": "Search in {{- context}}",
     "addTag": "Add Tag",
-    "selectLanguage": "Select Language"
+    "selectLanguage": "Select Language",
+    "searchLanguage": "Search language...",
+    "noLanguageFound": "No language found"
   },
   "cloudDownloads": {
     "downloading": "Downloading files from cloud storage: {{count}} left",

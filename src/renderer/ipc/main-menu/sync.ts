@@ -1,12 +1,14 @@
 import {
   useApp,
   useContentSort,
+  useEditorStack,
   useHttpApp,
   useHttpExecute,
   useHttpRequests,
   useNotes,
   useNotesApp,
   useSnippets,
+  useSnippetUpdate,
 } from '@/composables'
 import { useHttpPanels } from '@/composables/spaces/http/useHttpPanels'
 import { useSpacePanels } from '@/composables/useSpacePanels'
@@ -37,6 +39,7 @@ const { isExecuting } = useHttpExecute()
 const { currentDraft, currentRequest, isCurrentRequestLoading }
   = useHttpRequests()
 const {
+  displayedSnippet,
   isAvailableToCodePreview,
   selectedSnippetContent,
   selectedSnippet,
@@ -44,6 +47,33 @@ const {
   selectedSnippetRecordStatus,
 } = useSnippets()
 const { contentSortState } = useContentSort()
+const { focusedFragmentId, isStackView } = useEditorStack()
+const { getPendingContentUpdate } = useSnippetUpdate()
+
+// Язык фрагмента, который будет отформатирован: в вертикальном режиме —
+// фрагмент с фокусом ввода (без фокуса форматировать нечего).
+function getFormatTargetLanguage() {
+  if (!isStackView.value) {
+    return selectedSnippetContent.value?.value !== undefined
+      ? selectedSnippetContent.value.language
+      : undefined
+  }
+  const snippetId = displayedSnippet.value?.id
+  const content = displayedSnippet.value?.contents.find(
+    item => item.id === focusedFragmentId.value,
+  )
+  if (
+    snippetId === undefined
+    || !content
+    || displayedSnippet.value?.pendingCloudDownload
+  ) {
+    return
+  }
+  // Смена языка в заголовке фрагмента может ещё сохраняться.
+  return (
+    getPendingContentUpdate(snippetId, content.id)?.language ?? content.language
+  )
+}
 const { primaryAvailable, primaryOpen, secondaryOpen, secondaryAvailable }
   = useSpacePanels()
 
@@ -61,6 +91,10 @@ export function registerMainMenuContextSync() {
         isAvailableToCodePreview.value,
         selectedSnippetContent.value?.language,
         selectedSnippetContent.value?.value !== undefined,
+        isStackView.value,
+        getFormatTargetLanguage(),
+        focusedFragmentId.value,
+        displayedSnippet.value?.pendingCloudDownload,
         selectedSnippetRecordStatus.value,
         selectedSnippet.value?.id,
         selectedSnippetIds.value.length,
@@ -122,8 +156,18 @@ export function registerMainMenuContextSync() {
               selectedSnippetRecordStatus.value === 'ready'
               && selectedSnippetIds.value.length === 1
               && selectedSnippet.value?.id === state.snippetId
-              && selectedSnippetContent.value?.value !== undefined
-              && !!getCodeFormatterParser(selectedSnippetContent.value.language),
+              && !!getCodeFormatterParser(getFormatTargetLanguage()),
+            // Вертикальный режим: нормализуется фрагмент с фокусом ввода.
+            // Те же условия, что у normalizeFocusedFragment в Editor.vue.
+            canNormalizeLineBreaks:
+              !isStackView.value
+              || (selectedSnippetRecordStatus.value === 'ready'
+                && selectedSnippetIds.value.length === 1
+                && selectedSnippet.value?.id === state.snippetId
+                && !displayedSnippet.value?.pendingCloudDownload
+                && displayedSnippet.value?.contents.some(
+                  content => content.id === focusedFragmentId.value,
+                ) === true),
             canPreviewCode: isAvailableToCodePreview.value,
             canPreviewJson: selectedSnippetContent.value?.language === 'json',
             isCodePreviewShown: isShowCodePreview.value,

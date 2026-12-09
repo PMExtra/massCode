@@ -59,6 +59,8 @@ describe('snippet content persistence', () => {
     )
     context.addToUpdateContentQueue(1, 11, content('first'))
     await vi.advanceTimersByTimeAsync(500)
+    // Отправленный, но ещё не сохранённый payload свежее записи сниппета.
+    expect(context.getPendingContentUpdate(1, 11)).toEqual(content('first'))
     context.addToUpdateContentQueue(1, 11, content('latest'))
     const flushed = vi.fn()
     const first = context.flushSnippetContent(1, 11).then(flushed)
@@ -75,6 +77,7 @@ describe('snippet content persistence', () => {
       content('latest'),
     )
     expect(context.isContentUpdateBusy(1, 11)).toBe(false)
+    expect(context.getPendingContentUpdate(1, 11)).toBeUndefined()
   })
 
   it('rejects an unsuccessful flush and keeps the latest draft for explicit retry', async () => {

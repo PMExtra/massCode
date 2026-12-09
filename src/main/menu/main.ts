@@ -603,7 +603,7 @@ function createEditorMenuItems(context: MainMenuContext): MenuConfig[] {
     })
     items.push({
       label: i18n.t('menu:editor.normalizeTerminalOutput'),
-      enabled: true,
+      enabled: context.editor.canNormalizeLineBreaks ?? true,
       click: () => send('main-menu:normalize-code-line-breaks'),
     })
     items.push({

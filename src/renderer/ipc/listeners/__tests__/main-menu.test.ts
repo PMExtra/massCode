@@ -57,6 +57,11 @@ async function setup() {
     useEditor: () => ({
       settings: { fontSize: 14 },
     }),
+    useEditorStack: () => ({
+      focusedFragmentId: ref(undefined),
+      isStackView: ref(false),
+    }),
+    useSnippetUpdate: () => ({ getPendingContentUpdate: () => undefined }),
     isContentSortField: (value: unknown) =>
       value === 'createdAt' || value === 'updatedAt' || value === 'name',
     isContentSortOrder: (value: unknown) => value === 'ASC' || value === 'DESC',
