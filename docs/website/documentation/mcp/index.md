@@ -20,7 +20,7 @@ massCode stores your **code snippets**, **Markdown notes** (with internal `[[...
 3. Turn on **Enable MCP access**, then click **Copy** next to **Server URL**. With the default API port, it is `http://127.0.0.1:4321/mcp`.
 4. *(Optional)* Turn on **Allow MCP to modify existing items** if you want the agent to update, move, trash, or restore existing records. Reading, creating items and folders, and sending saved HTTP requests work without it.
 
-Keep massCode running while your agent uses MCP. Changing the API port requires an app restart and an updated client URL; toggling MCP access or editing permission takes effect immediately.
+Keep massCode running while your agent uses MCP. To keep MCP available without opening the window, enable **Launch at login**, **Start hidden at login** and **Keep running in the tray** in **Preferences → General**. Launch at login requires macOS 13 or later on Mac. Changing the API port requires an app restart and an updated client URL; toggling MCP access or editing permission takes effect immediately.
 
 ## 2. Connect Your Coding Agent
 

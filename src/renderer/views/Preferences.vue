@@ -18,6 +18,7 @@ import {
   RefreshCw,
   ScanSearch,
   Send,
+  Settings,
   Sparkles,
 } from 'lucide-vue-next'
 import { RouterLink, useRoute } from 'vue-router'
@@ -31,6 +32,11 @@ const isActiveRoute = computed(() => {
 })
 
 const nav: { label: string, name: string, icon: Component }[] = [
+  {
+    label: i18n.t('preferences:general.label'),
+    name: RouterName.preferencesGeneral,
+    icon: Settings,
+  },
   {
     label: i18n.t('preferences:storage.label'),
     name: RouterName.preferencesStorage,

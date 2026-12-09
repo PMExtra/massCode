@@ -261,6 +261,13 @@ export interface UpdatesSettings {
   autoUpdate: boolean
 }
 
+export interface GeneralSettings {
+  // Не открывать окно при автозапуске во время входа в систему.
+  startHiddenAtLogin: boolean
+  // Закрытие окна прячет приложение в трей вместо выхода.
+  closeToTray: boolean
+}
+
 export type TasksAutoCleanupInterval = 'never' | '1d' | '7d' | '30d'
 export type DockBadgeSource = 'none' | 'codeInbox' | 'notesInbox' | 'tasksDue'
 
@@ -270,6 +277,7 @@ export interface TasksSettings {
 
 export interface PreferencesStore {
   aiPromptHistoryLimit: number
+  general: GeneralSettings
   appearance: {
     theme: string
     lightTheme: string

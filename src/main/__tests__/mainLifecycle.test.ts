@@ -9,6 +9,7 @@ const context = vi.hoisted(() => {
     appHandlers,
     appQuit: vi.fn(),
     cleanupDockBadge: vi.fn(),
+    destroyTray: vi.fn(),
     log: vi.fn(),
     setQuitting: vi.fn(),
     stopBuiltinModel: vi.fn(),
@@ -16,6 +17,7 @@ const context = vi.hoisted(() => {
     stopTasksCleanupScheduler: vi.fn(),
     stopThemeWatcher: vi.fn(),
     storeAppSet: vi.fn(),
+    trayVisible: false,
   }
 })
 
@@ -66,6 +68,12 @@ vi.mock('../ipc/handlers/theme', () => ({
   stopThemeWatcher: context.stopThemeWatcher,
 }))
 vi.mock('../license', () => ({ validateStoredLicense: vi.fn() }))
+vi.mock('../loginItem', () => ({
+  handOffMacLoginAgentLaunch: () => false,
+  LOGIN_LAUNCH_FLAG: '--launched-at-login',
+  repairLoginItem: vi.fn(),
+  wasLaunchedAtLogin: () => false,
+}))
 vi.mock('../menu/main', () => ({ createMainMenu: vi.fn() }))
 vi.mock('../quitState', () => ({
   isQuitting: () => false,
@@ -101,6 +109,11 @@ vi.mock('../tasks', () => ({
   startTasksCleanupScheduler: vi.fn(),
   stopTasksCleanupScheduler: context.stopTasksCleanupScheduler,
 }))
+vi.mock('../tray', () => ({
+  configureTray: vi.fn(),
+  destroyTray: context.destroyTray,
+  hasTray: () => context.trayVisible,
+}))
 vi.mock('../updates', () => ({ checkForUpdates: vi.fn() }))
 vi.mock('../utils', () => ({
   log: context.log,
@@ -118,6 +131,7 @@ function createEvent(): ElectronEvent {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  context.trayVisible = false
 })
 
 describe('main process safe quit lifecycle', () => {
@@ -153,6 +167,7 @@ describe('main process safe quit lifecycle', () => {
     expect(context.stopTasksCleanupScheduler).toHaveBeenCalledTimes(1)
     expect(context.cleanupDockBadge).toHaveBeenCalledTimes(1)
     expect(context.stopBuiltinModel).toHaveBeenCalledTimes(1)
+    expect(context.destroyTray).toHaveBeenCalledTimes(1)
     expect(context.appQuit).not.toHaveBeenCalled()
   })
 
@@ -204,5 +219,18 @@ describe('main process safe quit lifecycle', () => {
     expect(quitEvent.preventDefault).toHaveBeenCalledTimes(1)
     expect(window.destroy).not.toHaveBeenCalled()
     expect(window.hide).not.toHaveBeenCalled()
+  })
+
+  it('hides a non-macOS window to the tray instead of quitting', () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    context.trayVisible = true
+    const event = createEvent()
+    const window = { destroy: vi.fn(), hide: vi.fn() }
+    handleMainWindowClose(event, window as never)
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(window.hide).toHaveBeenCalledOnce()
+    expect(window.destroy).not.toHaveBeenCalled()
+    expect(context.appQuit).not.toHaveBeenCalled()
+    expect(context.stopMarkdownWatcher).not.toHaveBeenCalled()
   })
 })

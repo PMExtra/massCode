@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent для запуска massCode при входе в систему на macOS 13+.
+  Регистрируется через app.setLoginItemSettings({ type: 'agentService' })
+  (src/main/loginItem.ts), в бандл копируется через mac.extraFiles.
+  Процесс с флагом login-agent сразу передаёт запуск LaunchServices
+  (open с флагом запуска при входе для опции «Запускать скрытым») и выходит,
+  поэтому приложение не живёт внутри задания launchd.
+  KeepAlive=false: launchd не перезапускает задание после выхода.
+  AbandonProcessGroup: open не должен завершаться вместе с заданием.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.masscode.app.login</string>
+  <key>BundleProgram</key>
+  <string>Contents/MacOS/massCode</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>Contents/MacOS/massCode</string>
+    <string>--login-agent</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <false/>
+  <key>AbandonProcessGroup</key>
+  <true/>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+</dict>
+</plist>

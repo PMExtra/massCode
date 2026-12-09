@@ -1,4 +1,43 @@
 {
+  "general": {
+    "label": "General",
+    "startup": "Startup",
+    "window": "Window",
+    "launchAtLogin": {
+      "label": "Launch at login",
+      "description": "Open massCode automatically when you log in to your computer."
+    },
+    "startHidden": {
+      "label": "Start hidden at login",
+      "description": "When massCode launches at login, keep it running in the background without opening the window. The API, integrations and MCP stay available."
+    },
+    "closeToTray": {
+      "label": "Keep running in the tray",
+      "labelMac": "Keep running in the menu bar",
+      "description": "Closing the window hides massCode to the tray instead of quitting, so the API, integrations and MCP stay available. Use Quit in the tray menu or the app menu to exit.",
+      "descriptionMac": "Closing the window hides massCode and its Dock icon and keeps it in the menu bar, so the API, integrations and MCP stay available. Use Quit in the menu bar icon or the app menu to exit.",
+      "linuxHint": "On GNOME, the tray icon requires the AppIndicator extension.",
+      "error": "Could not change the tray setting"
+    },
+    "loginItem": {
+      "requiresApproval": "Launch at login is turned off in System Settings → General → Login Items. Allow massCode there to turn it on.",
+      "openSettings": "Open Login Items",
+      "disabledBySystemWindows": "Launch at login is disabled in Task Manager → Startup apps or in Settings → Apps → Startup. Turn the option on to enable it again.",
+      "disabledBySystemLinux": "Launch at login is disabled in your desktop environment's autostart settings. Turn the option on to enable it again.",
+      "outdated": "The autostart entry points to an old massCode location. Turn the option on to update it.",
+      "unsupported": {
+        "development": "Unavailable in development mode. Use a packaged build",
+        "macosTooOld": "Requires macOS 13 or later",
+        "platform": "Not supported on this operating system",
+        "sandbox": "Not supported in Snap or Flatpak builds. Use the AppImage",
+        "translocated": "Move massCode to the Applications folder and restart it to use this option"
+      },
+      "errors": {
+        "status": "Could not read the launch at login status",
+        "update": "Could not change launch at login"
+      }
+    }
+  },
   "label": "Preferences",
   "storage": {
     "section": {
@@ -400,6 +439,10 @@
         "replaceConfirm": "The current token will stop working immediately. Update all connected clients with the new token.",
         "revoke": "Revoke token"
       }
+    },
+    "loginHint": {
+      "text": "To keep the API, integrations and MCP available without opening massCode, we recommend enabling launch at login.",
+      "action": "Open General settings"
     }
   },
   "supporter": {
