@@ -3,6 +3,7 @@ import * as ContextMenu from '@/components/ui/shadcn/context-menu'
 import {
   useApp,
   useDialog,
+  useEditorStack,
   useSnippets,
   useSnippetUpdate,
 } from '@/composables'
@@ -16,8 +17,14 @@ interface Props {
 
 const props = defineProps<Props>()
 
-const { selectedSnippet, selectedSnippetRecordStatus, deleteSnippetContent }
-  = useSnippets()
+const {
+  selectedSnippet,
+  selectedSnippetRecordStatus,
+  deleteSnippetContent,
+  pendingContentReorders,
+  reorderSnippetContents,
+} = useSnippets()
+const { activateFragment, isStackView } = useEditorStack()
 const { addToUpdateContentQueue, isContentUpdateBusy } = useSnippetUpdate()
 const { confirm } = useDialog()
 const { highlightedSnippetIds, highlightedFolderIds, state } = useApp()
@@ -45,13 +52,13 @@ const name = computed({
   },
   set(v: string) {
     editName.value = v
-    const content = selectedSnippet.value?.contents.find(
-      content => content.id === props.id,
-    )
+    const snippet = selectedSnippet.value
+    const content = snippet?.contents.find(content => content.id === props.id)
 
     if (
       selectedSnippetRecordStatus.value !== 'ready'
-      || selectedSnippet.value?.id !== state.snippetId
+      || !snippet
+      || snippet.id !== state.snippetId
       || !content
       || content.value === undefined
     ) {
@@ -59,7 +66,7 @@ const name = computed({
     }
 
     pendingName.value = v
-    addToUpdateContentQueue(selectedSnippet.value.id, content.id, { label: v })
+    addToUpdateContentQueue(snippet.id, content.id, { label: v })
   },
 })
 
@@ -80,6 +87,35 @@ function onMenuCloseAutoFocus(event: Event) {
   event.preventDefault()
   renameRequested = false
   startEdit()
+}
+
+// Вертикальный режим: «Выше» / «Ниже» в контекстном меню и стрелки на
+// ручке перетаскивания карточки — клавиатурная альтернатива drag-and-drop.
+const canMove = computed(() => {
+  const snippetId = selectedSnippet.value?.id
+  return (
+    selectedSnippetRecordStatus.value === 'ready'
+    && snippetId !== undefined
+    && snippetId === state.snippetId
+    && !pendingContentReorders.has(snippetId)
+  )
+})
+const contentsCount = computed(() => selectedSnippet.value?.contents.length ?? 0)
+
+async function onMove(offset: -1 | 1) {
+  const snippet = selectedSnippet.value
+  if (!canMove.value || !snippet)
+    return
+  const ids = snippet.contents.map(content => content.id)
+  const from = ids.indexOf(props.id)
+  const to = from + offset
+  if (from < 0 || to < 0 || to >= ids.length)
+    return
+  ids.splice(from, 1)
+  ids.splice(to, 0, props.id)
+  await reorderSnippetContents(snippet.id, ids)
+  if (selectedSnippet.value?.contents[to]?.id === props.id)
+    activateFragment(props.id, { scroll: true })
 }
 
 async function onDelete() {
@@ -103,6 +139,9 @@ async function onDelete() {
   if (isConfirmed)
     await deleteSnippetContent(snippetId, contentId)
 }
+
+// Кнопки заголовка карточки фрагмента используют те же действия.
+defineExpose({ startEdit, onDelete, onMove })
 </script>
 
 <template>
@@ -133,6 +172,20 @@ async function onDelete() {
             }}</span>"
           </span>
         </ContextMenu.ContextMenuItem>
+        <template v-if="isStackView">
+          <ContextMenu.ContextMenuItem
+            :disabled="!canMove || index <= 0"
+            @select="onMove(-1)"
+          >
+            {{ i18n.t("snippet.fragments.moveUp") }}
+          </ContextMenu.ContextMenuItem>
+          <ContextMenu.ContextMenuItem
+            :disabled="!canMove || index >= contentsCount - 1"
+            @select="onMove(1)"
+          >
+            {{ i18n.t("snippet.fragments.moveDown") }}
+          </ContextMenu.ContextMenuItem>
+        </template>
         <ContextMenu.ContextMenuSeparator />
         <ContextMenu.ContextMenuItem
           :disabled="(selectedSnippet?.contents.length ?? 0) <= 1"

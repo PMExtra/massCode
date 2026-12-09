@@ -51,6 +51,8 @@ export interface MainMenuEditorContext {
   noteMode: MainMenuNotesEditorMode
   canSendRequest: boolean
   canFormat: boolean
+  // Только для code-редактора; не задано — пункт доступен.
+  canNormalizeLineBreaks?: boolean
   canPreviewCode: boolean
   isCodePreviewShown: boolean
   canPreviewJson: boolean

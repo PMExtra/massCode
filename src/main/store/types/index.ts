@@ -136,6 +136,7 @@ export interface AppStore {
       tagsListHeight: number
       threePanel?: number[]
       twoPanel?: number
+      verticalFragments: boolean
     }
   }
   notes: {
