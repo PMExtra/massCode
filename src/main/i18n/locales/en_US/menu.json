@@ -108,5 +108,8 @@
     "zoom": "Zoom",
     "front": "Bring All to Front",
     "close": "Close"
+  },
+  "tray": {
+    "show": "Show massCode"
   }
 }

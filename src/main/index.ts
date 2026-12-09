@@ -24,6 +24,12 @@ import { registerHttpTerminalHandlers } from './ipc/handlers/httpTerminal'
 import { startThemeWatcher, stopThemeWatcher } from './ipc/handlers/theme'
 import { validateStoredLicense } from './license'
 import { configureLifecycle, requestLifecycleAction } from './lifecycle'
+import {
+  handOffMacLoginAgentLaunch,
+  LOGIN_LAUNCH_FLAG,
+  repairLoginItem,
+  wasLaunchedAtLogin,
+} from './loginItem'
 import { createMainMenu } from './menu/main'
 import { isQuitting, setQuitting } from './quitState'
 import {
@@ -38,6 +44,12 @@ import {
 import { getVaultPath } from './storage/providers/markdown/runtime/paths'
 import { store } from './store'
 import { startTasksCleanupScheduler, stopTasksCleanupScheduler } from './tasks'
+import {
+  configureTray,
+  destroyTray,
+  hasTray,
+  releaseForcedTray,
+} from './tray'
 import { checkForUpdates } from './updates'
 import { log } from './utils'
 import { DEFAULT_WINDOW_BOUNDS, normalizeWindowBounds } from './windowBounds'
@@ -54,10 +66,18 @@ if (process.env.MASSCODE_REMOTE_DEBUG_PORT) {
 }
 
 const isDev = process.env.NODE_ENV === 'development'
-const gotTheLock = app.requestSingleInstanceLock()
+// Запуск из LaunchAgent (macOS 13+) только передаёт старт LaunchServices.
+const handedOffLoginLaunch = handOffMacLoginAgentLaunch()
+const gotTheLock = !handedOffLoginLaunch && app.requestSingleInstanceLock()
 const WINDOW_BOUNDS_SAVE_DELAY = 250
 
 let mainWindow: BrowserWindow
+let apiSessionToken: string
+let apiPort: number
+let updatesChecked = false
+// Запуск при входе в систему с опцией «Запускать скрытым»: окна нет, работают
+// иконка в трее и API.
+let startedHidden = false
 let saveWindowBoundsTimer: ReturnType<typeof setTimeout> | null = null
 
 function saveWindowBounds() {
@@ -95,6 +115,16 @@ export function handleMainWindowClose(
   if (!isQuitting()) {
     event.preventDefault()
 
+    // С иконкой в трее закрытие окна только прячет его: приложение и API
+    // продолжают работать, а выход доступен из меню трея и меню приложения.
+    if (hasTray()) {
+      flushWindowBoundsSave()
+      window.hide()
+      if (process.platform === 'darwin')
+        app.dock?.hide()
+      return
+    }
+
     if (process.platform === 'darwin') {
       flushWindowBoundsSave()
       window.hide()
@@ -109,6 +139,67 @@ export function handleMainWindowClose(
   window.destroy()
 }
 
+function startUpdateChecks(): void {
+  if (updatesChecked || benchmarkEnabled)
+    return
+  updatesChecked = true
+  try {
+    checkForUpdates()
+  }
+  catch (error) {
+    log('Error checking for updates', error)
+  }
+}
+
+// После скрытого запуска окна может не быть: создаём его по запросу
+// (трей, повторный запуск приложения, клик по иконке в Dock).
+function showMainWindow(): void {
+  if (!app.isReady())
+    return
+
+  if (process.platform === 'darwin')
+    void app.dock?.show()
+
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    try {
+      createWindow(apiSessionToken)
+    }
+    catch (error) {
+      log('Error creating window', error)
+      return
+    }
+    // Вызов мог прийти из обработчика клика по трею: не уничтожаем трей
+    // внутри его собственного события.
+    setImmediate(releaseForcedTray)
+    // Проверка обновлений показывает UI, поэтому при скрытом запуске
+    // откладывается до первого окна.
+    startUpdateChecks()
+    return
+  }
+
+  if (mainWindow.isMinimized())
+    mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+// Окно могло быть только что создано (скрытый запуск) или спрятано в трей:
+// показываем его и отправляем ссылку, когда renderer загружен.
+function sendDeepLink(url: string | undefined): void {
+  if (!url)
+    return
+  const windowExisted = !!mainWindow && !mainWindow.isDestroyed()
+  showMainWindow()
+  if (!mainWindow || mainWindow.isDestroyed())
+    return
+  const contents = mainWindow.webContents
+  // Новое окно ждём всегда: сразу после loadFile isLoading() ещё может быть false.
+  if (!windowExisted || contents.isLoading())
+    contents.once('did-finish-load', () => contents.send('system:deep-link', url))
+  else
+    contents.send('system:deep-link', url)
+}
+
 export function prepareQuit(): boolean {
   try {
     stopMarkdownWatcher()
@@ -120,6 +211,7 @@ export function prepareQuit(): boolean {
   }
 
   flushWindowBoundsSave()
+  destroyTray()
   stopThemeWatcher()
   stopTasksCleanupScheduler()
   cleanupDockBadge()
@@ -181,7 +273,7 @@ function createWindow(sessionToken: string) {
     mainWindow.webContents,
     rendererUrl,
     sessionToken,
-    store.preferences.get('api.port') as number,
+    apiPort,
     benchmarkEnabled ? recordBenchmark : undefined,
   )
 
@@ -217,10 +309,43 @@ if (!gotTheLock) {
 }
 else {
   app.whenReady().then(async () => {
-    const apiSessionToken = resolveApiSessionToken(
+    apiSessionToken = resolveApiSessionToken(
       isDev && !app.isPackaged,
       process.env.MASSCODE_API_TOKEN,
     )
+    // Порт фиксируется на старте: API слушает именно его до перезапуска,
+    // даже если окно после скрытого запуска откроется позже смены настройки.
+    apiPort = store.preferences.get('api.port') as number
+
+    startedHidden
+      = wasLaunchedAtLogin()
+        && store.preferences.get('general.startHiddenAtLogin') === true
+
+    if (startedHidden && process.platform === 'darwin')
+      app.dock?.hide()
+
+    try {
+      // При скрытом запуске трей нужен всегда: иначе окно не открыть.
+      configureTray(
+        {
+          show: showMainWindow,
+          quit: () => {
+            void requestLifecycleAction()
+          },
+        },
+        startedHidden,
+      )
+    }
+    catch (error) {
+      log('Error creating tray', error)
+    }
+
+    // Без трея скрытое приложение не открыть: запускаемся как обычно.
+    if (startedHidden && !hasTray()) {
+      startedHidden = false
+      if (process.platform === 'darwin')
+        void app.dock?.show()
+    }
 
     protocol.handle('masscode', async (request) => {
       const url = new URL(request.url)
@@ -267,11 +392,13 @@ else {
       log('Error validating stored license', error)
     }
 
-    try {
-      createWindow(apiSessionToken)
-    }
-    catch (error) {
-      log('Error creating window', error)
+    if (!startedHidden) {
+      try {
+        createWindow(apiSessionToken)
+      }
+      catch (error) {
+        log('Error creating window', error)
+      }
     }
 
     // Прогрев индекса откладывается, чтобы не отнимать CPU у первичного скана vault и старта окна.
@@ -312,17 +439,16 @@ else {
       log('Error initializing API', error)
     }
 
-    try {
-      if (!benchmarkEnabled)
-        checkForUpdates()
-    }
-    catch (error) {
-      log('Error checking for updates', error)
-    }
+    if (!startedHidden)
+      startUpdateChecks()
+
+    repairLoginItem().catch((error) => {
+      log('Error repairing login item', error)
+    })
   })
 
   app.on('activate', () => {
-    mainWindow.show()
+    showMainWindow()
   })
 
   app.on('before-quit', handleBeforeQuit)
@@ -333,21 +459,23 @@ else {
   })
 
   app.on('second-instance', (_, argv) => {
-    if (mainWindow) {
-      mainWindow.isMinimized() ? mainWindow.restore() : mainWindow.focus()
-    }
+    // Автозапуск при входе, когда приложение уже открыто: окно не трогаем,
+    // новый экземпляр завершится сам.
+    if (argv.includes(LOGIN_LAUNCH_FLAG))
+      return
 
-    if (process.platform !== 'darwin') {
-      const url = argv.find(i => i.startsWith('masscode://'))
-      BrowserWindow.getFocusedWindow()?.webContents.send(
-        'system:deep-link',
-        url,
-      )
-    }
+    const url
+      = process.platform !== 'darwin'
+        ? argv.find(i => i.startsWith('masscode://'))
+        : undefined
+    if (url)
+      sendDeepLink(url)
+    else
+      showMainWindow()
   })
 
   app.on('open-url', (_, url) => {
-    BrowserWindow.getFocusedWindow()?.webContents.send('system:deep-link', url)
+    sendDeepLink(url)
   })
 
   process.on('uncaughtException', (err) => {
