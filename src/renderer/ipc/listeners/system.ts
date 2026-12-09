@@ -10,12 +10,14 @@ import {
   useHttpApp,
   useHttpSpaceInit,
   useMathNotebook,
+  useNoteContent,
   useNoteFolders,
   useNotes,
   useNotesApp,
   useNotesDashboard,
   useNotesGraph,
   useNoteTags,
+  useNoteUpdate,
   useSemanticIndexing,
   useSnippets,
   useSnippetUpdate,
@@ -41,7 +43,8 @@ const {
   getSnippets,
   refreshSelectedSnippet,
 } = useSnippets()
-const { hasBusyContentUpdates } = useSnippetUpdate()
+const { hasBusyContentUpdates, flushAllUpdates: flushSnippetUpdates }
+  = useSnippetUpdate()
 const { shouldSkipStorageSyncRefresh } = useStorageMutation()
 const {
   reloadFromDisk: reloadMathFromDisk,
@@ -58,6 +61,8 @@ const { isNotesSpaceInitialized } = useNotesApp()
 const { getNoteFolders } = useNoteFolders()
 const { hasBusyNoteContentUpdates, getNotes, refreshSelectedNote } = useNotes()
 const { getNoteTags } = useNoteTags()
+const { flushAllNoteContent } = useNoteContent()
+const { flushAllNoteUpdates } = useNoteUpdate()
 const { getNotesDashboard } = useNotesDashboard()
 const { getNotesGraph } = useNotesGraph()
 const { sonner } = useSonner()
@@ -184,8 +189,21 @@ function scheduleStorageSyncRefresh(delayOverride?: number) {
   }, delay)
 }
 
+// allSettled, а не all: ошибка одного сохранения не должна разрешать выход,
+// пока остальные ещё не дописаны.
+async function flushEditorUpdates() {
+  const results = await Promise.allSettled([
+    flushSnippetUpdates(),
+    flushAllNoteContent(),
+    flushAllNoteUpdates(),
+  ])
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed)
+    throw failed.reason
+}
+
 export function registerSystemListeners() {
-  registerLifecycleListener(flushMathWrites)
+  registerLifecycleListener(flushMathWrites, flushEditorUpdates)
   ipc.on('system:deep-link', async (_, url: string) => {
     try {
       await handleDeepLink(url)

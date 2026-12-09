@@ -33,6 +33,7 @@ const metadataUpdateTimers = ref<Map<string, ReturnType<typeof setTimeout>>>(
 const contentUpdateTimers = ref<Map<string, ReturnType<typeof setTimeout>>>(
   new Map(),
 )
+const inFlightMetadataUpdates = new Set<Promise<void>>()
 const inFlightContentKeys = ref<Set<string>>(new Set())
 const inFlightContentUpdates = new Map<string, Promise<void>>()
 const retryAttemptsByKey = ref<Map<string, number>>(new Map())
@@ -67,29 +68,35 @@ function scheduleMetadataUpdate(
   metadataUpdateTimers.value.set(key, timer)
 }
 
-async function flushMetadataUpdate(snippetId: number) {
+function flushMetadataUpdate(snippetId: number): Promise<void> {
   const key = `${snippetId}`
   const update = updateQueue.value.get(key)
   if (!update) {
-    return
+    return Promise.resolve()
   }
 
   updateQueue.value.delete(key)
 
-  try {
-    await updateSnippet(update.snippetId, update.data)
-    retryAttemptsByKey.value.delete(key)
-  }
-  catch (error) {
-    console.error(error)
-
-    // Временный сбой возвращает payload в очередь и ретраит с backoff:
-    // иначе правка метаданных молча гибла бы. Более свежий ввод приоритетнее.
-    if (isRetriableSaveError(error) && !updateQueue.value.has(key)) {
-      updateQueue.value.set(key, update)
-      scheduleMetadataUpdate(snippetId, nextRetryDelay(key))
+  const saving = (async () => {
+    try {
+      await updateSnippet(update.snippetId, update.data)
+      retryAttemptsByKey.value.delete(key)
     }
-  }
+    catch (error) {
+      console.error(error)
+
+      // Временный сбой возвращает payload в очередь и ретраит с backoff:
+      // иначе правка метаданных молча гибла бы. Более свежий ввод приоритетнее.
+      if (isRetriableSaveError(error) && !updateQueue.value.has(key)) {
+        updateQueue.value.set(key, update)
+        scheduleMetadataUpdate(snippetId, nextRetryDelay(key))
+      }
+    }
+  })()
+  // Выход из приложения ждёт и уже отправленные PATCH, а не только очередь.
+  inFlightMetadataUpdates.add(saving)
+  void saving.finally(() => inFlightMetadataUpdates.delete(saving))
+  return saving
 }
 
 function getContentUpdateKey(snippetId: number, contentId: number) {
@@ -143,8 +150,7 @@ function flushContentUpdate(key: string): Promise<void> {
   return saving
 }
 
-async function flushSnippetContent(snippetId: number, contentId: number) {
-  const key = getContentUpdateKey(snippetId, contentId)
+async function drainContentUpdate(key: string) {
   do {
     const timer = contentUpdateTimers.value.get(key)
     if (timer) {
@@ -156,6 +162,61 @@ async function flushSnippetContent(snippetId: number, contentId: number) {
     updateContentQueue.value.has(key)
     || inFlightContentUpdates.has(key)
   )
+}
+
+function flushSnippetContent(snippetId: number, contentId: number) {
+  return drainContentUpdate(getContentUpdateKey(snippetId, contentId))
+}
+
+// На выходе неудачный летящий PATCH не должен оставлять неотправленным более
+// свежий черновик: если модуль сам запланировал повторную отправку (новый ввод
+// или временная ошибка), пробуем ещё раз, но не больше одного раза.
+async function drainContentUpdateBeforeLeave(key: string) {
+  try {
+    await drainContentUpdate(key)
+  }
+  catch (error) {
+    if (!contentUpdateTimers.value.has(key))
+      throw error
+    await drainContentUpdate(key)
+  }
+}
+
+function clearMetadataUpdateTimers() {
+  for (const timer of metadataUpdateTimers.value.values())
+    clearTimeout(timer)
+  metadataUpdateTimers.value.clear()
+}
+
+async function flushAllMetadataUpdates() {
+  // Сначала дожидаемся летящих PATCH: иначе новый payload мог бы обогнать
+  // старый, а упавший старый — вернуться в пустую очередь и затереть новый.
+  // Таймеры гасим до ожидания, чтобы дебаунс не отправил payload в обход.
+  clearMetadataUpdateTimers()
+  await Promise.allSettled([...inFlightMetadataUpdates])
+  // Упавший летящий PATCH мог вернуть payload в очередь с retry-таймером.
+  clearMetadataUpdateTimers()
+  await Promise.allSettled(
+    [...updateQueue.value.values()].map(({ snippetId }) =>
+      flushMetadataUpdate(snippetId),
+    ),
+  )
+}
+
+// Сохраняет все отложенные правки (контент и метаданные) без ожидания
+// дебаунса, включая уже летящие запросы — нужно перед выходом из приложения.
+async function flushAllUpdates() {
+  const contentKeys = new Set([
+    ...updateContentQueue.value.keys(),
+    ...inFlightContentUpdates.keys(),
+  ])
+  const results = await Promise.allSettled([
+    flushAllMetadataUpdates(),
+    ...[...contentKeys].map(drainContentUpdateBeforeLeave),
+  ])
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed)
+    throw failed.reason
 }
 
 function scheduleContentUpdate(key: string, delayMs = UPDATE_DEBOUNCE_TIME) {
@@ -225,6 +286,7 @@ export function useSnippetUpdate() {
     addToUpdateContentQueue,
     addToUpdateQueue,
     getPendingContentUpdate,
+    flushAllUpdates,
     flushSnippetContent,
     hasBusyContentUpdates,
     isContentUpdateBusy,

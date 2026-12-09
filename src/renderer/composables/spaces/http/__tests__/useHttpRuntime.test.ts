@@ -87,7 +87,8 @@ describe('hTTP runtime editor state', () => {
         '@/ipc/listeners/lifecycle'
       )
       const flushMathWrites = vi.fn(async () => {})
-      registerLifecycleListener(flushMathWrites)
+      const flushEditorUpdates = vi.fn(async () => {})
+      registerLifecycleListener(flushMathWrites, flushEditorUpdates)
       const listener = on.mock.calls[0]![1]
       if (choice === 'failed-save')
         saveCurrentRequest.mockResolvedValueOnce(false)
@@ -111,6 +112,9 @@ describe('hTTP runtime editor state', () => {
       }
       await pending
       expect(flushMathWrites).toHaveBeenCalledTimes(
+        choice === 'save' || choice === 'discard' ? 1 : 0,
+      )
+      expect(flushEditorUpdates).toHaveBeenCalledTimes(
         choice === 'save' || choice === 'discard' ? 1 : 0,
       )
       expect(send).toHaveBeenCalledWith('system:confirm-leave-result', {
