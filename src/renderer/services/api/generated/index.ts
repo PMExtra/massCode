@@ -102,6 +102,19 @@ export interface SnippetsCountsResponse {
   trash: number;
 }
 
+export interface SnippetsOpenQuery {
+  /**
+   * @min 1
+   * @multipleOf 1
+   */
+  contentId?: number;
+  /**
+   * @min 0
+   * @multipleOf 1
+   */
+  contentIndex?: number;
+}
+
 export interface SnippetsQuery {
   search?: string;
   sort?: string;
@@ -1985,6 +1998,44 @@ export class Api<
       this.request<void, any>({
         path: `/snippets/${id}`,
         method: "DELETE",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Snippets
+     * @name PostSnippetsByIdOpen
+     * @request POST:/snippets/{id}/open
+     */
+    postSnippetsByIdOpen: (
+      id: string,
+      query?: {
+        /**
+         * @min 1
+         * @multipleOf 1
+         */
+        contentId?: number;
+        /**
+         * @min 0
+         * @multipleOf 1
+         */
+        contentIndex?: number;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        {
+          message: string;
+        },
+        {
+          message: string;
+        }
+      >({
+        path: `/snippets/${id}/open`,
+        method: "POST",
+        query: query,
+        format: "json",
         ...params,
       }),
 

@@ -464,6 +464,25 @@ describe('deepLinks', () => {
     })
   })
 
+  it('selects the requested fragment from snippet deeplinks', async () => {
+    const context = await setup({
+      snippetResponse: {
+        contents: [{ id: 10 }, { id: 11 }],
+        folder: { id: 7, name: 'Docs' },
+        id: 42,
+        isDeleted: 0,
+        name: 'Snippet',
+      },
+    })
+
+    await context.module.handleDeepLink(
+      'masscode://goto?snippetId=42&contentId=11',
+    )
+
+    expect(context.selectSnippet).toHaveBeenCalledWith(42)
+    expect(context.state).toMatchObject({ snippetContentIndex: 1 })
+  })
+
   it('falls back to legacy folderId for old snippet deeplinks', async () => {
     const context = await setup({
       snippetThrows: true,

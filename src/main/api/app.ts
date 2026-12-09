@@ -24,6 +24,7 @@ import { isSessionTokenAuthorized } from './sessionAuth'
 const CAPTURE_PATHS = new Set(['/captures', '/captures/'])
 const SNIPPETS_PATH_RE = /^\/snippets\/?$/
 const SNIPPET_PATH_RE = /^\/snippets\/\d+\/?$/
+const SNIPPET_OPEN_PATH_RE = /^\/snippets\/\d+\/open\/?$/
 const CAPTURE_CORS_HEADERS = {
   'access-control-allow-headers': 'Authorization, Content-Type',
   'access-control-allow-methods': 'POST, OPTIONS',
@@ -62,12 +63,15 @@ function isCaptureRequest(method: string, pathname: string): boolean {
 }
 
 // Внешние расширения (Raycast, VS Code) не знают session token, поэтому
-// чтение сниппетов доступно и по Integration API token. Создание сниппетов
-// расширения выполняют через /captures.
+// чтение сниппетов и их открытие в главном окне доступны и по Integration
+// API token. Создание сниппетов расширения выполняют через /captures.
 function isIntegrationSnippetsRequest(
   method: string,
   pathname: string,
 ): boolean {
+  if (method === 'POST')
+    return SNIPPET_OPEN_PATH_RE.test(pathname)
+
   return (
     method === 'GET'
     && (SNIPPETS_PATH_RE.test(pathname) || SNIPPET_PATH_RE.test(pathname))

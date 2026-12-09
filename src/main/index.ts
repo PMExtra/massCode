@@ -14,6 +14,11 @@ import {
   recordBenchmark,
   registerBenchmark,
 } from './benchmark'
+import {
+  configureDeepLinks,
+  dispatchDeepLink,
+  showMainWindow,
+} from './deepLinks'
 import { cleanupDockBadge, refreshDockBadge } from './dockBadge'
 import { resolveFolderIconResponse } from './folderIcons'
 import { registerIPC } from './ipc'
@@ -128,6 +133,7 @@ export function prepareQuit(): boolean {
 }
 
 configureLifecycle(() => mainWindow, prepareQuit)
+configureDeepLinks(() => mainWindow)
 
 export function handleBeforeQuit(event: ElectronEvent): void {
   if (isQuitting())
@@ -333,21 +339,20 @@ else {
   })
 
   app.on('second-instance', (_, argv) => {
-    if (mainWindow) {
-      mainWindow.isMinimized() ? mainWindow.restore() : mainWindow.focus()
-    }
+    const url
+      = process.platform !== 'darwin'
+        ? argv.find(i => i.startsWith('masscode://'))
+        : undefined
 
-    if (process.platform !== 'darwin') {
-      const url = argv.find(i => i.startsWith('masscode://'))
-      BrowserWindow.getFocusedWindow()?.webContents.send(
-        'system:deep-link',
-        url,
-      )
-    }
+    if (url)
+      dispatchDeepLink(url)
+    else
+      showMainWindow()
   })
 
-  app.on('open-url', (_, url) => {
-    BrowserWindow.getFocusedWindow()?.webContents.send('system:deep-link', url)
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    dispatchDeepLink(url)
   })
 
   process.on('uncaughtException', (err) => {
