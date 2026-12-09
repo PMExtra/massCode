@@ -68,6 +68,12 @@ const pendingContentReorders = reactive(new Set<number>())
 const selectedSnippetRecordStatus = ref<SelectedSnippetRecordStatus>('idle')
 let selectedSnippetRequestToken = 0
 let contentOrderRevision = 0
+// Растёт после каждого подтверждённого сохранения полей или текста сниппета.
+// GET, выполненный до завершения PATCH (запрос без тела может обогнать PATCH
+// в транспорте), вернул бы уже перезаписанные данные и откатил бы редактор.
+// Ревизия — по сниппету: сохранение другого сниппета не должно заставлять
+// перезапрашивать выбранный.
+const snippetSaveRevisions = new Map<number, number>()
 let snippetsRequestToken = 0
 
 const searchQuery = ref('')
@@ -160,6 +166,14 @@ const selectedSnippets = computed(() => {
   return source.filter(s => targetIds.has(s.id))
 })
 
+function getSnippetSaveRevision(snippetId: number) {
+  return snippetSaveRevisions.get(snippetId) ?? 0
+}
+
+function bumpSnippetSaveRevision(snippetId: number) {
+  snippetSaveRevisions.set(snippetId, getSnippetSaveRevision(snippetId) + 1)
+}
+
 async function refreshSelectedSnippet(
   canApply?: () => boolean,
 ): Promise<boolean | undefined> {
@@ -174,6 +188,8 @@ async function refreshSelectedSnippet(
     selectedSnippetRecordStatus.value = 'idle'
     return
   }
+
+  const requestSaveRevision = getSnippetSaveRevision(snippetId)
 
   if (
     !canApply
@@ -197,8 +213,12 @@ async function refreshSelectedSnippet(
         finishBenchmark('superseded')
         return false
       }
-      // A GET started before a successful reorder may still contain the old order.
-      if (requestOrderRevision !== contentOrderRevision) {
+      // A GET started before a successful reorder or save may still contain
+      // the old order or text.
+      if (
+        requestOrderRevision !== contentOrderRevision
+        || requestSaveRevision !== getSnippetSaveRevision(snippetId)
+      ) {
         finishBenchmark('superseded')
         return refreshSelectedSnippet(canApply)
       }
@@ -577,6 +597,7 @@ function patchSnippetInCollections(snippetId: number, data: SnippetsUpdate) {
 async function updateSnippet(snippetId: number, data: SnippetsUpdate) {
   markPersistedStorageMutation()
   await api.snippets.patchSnippetsById(String(snippetId), data)
+  bumpSnippetSaveRevision(snippetId)
 
   if (isSnippetListMembershipAffecting(data)) {
     await getSnippets(queryByLibraryOrFolderOrSearch.value)
@@ -720,6 +741,7 @@ async function updateSnippetContent(
     String(contentId),
     data,
   )
+  bumpSnippetSaveRevision(snippetId)
 
   // Тел фрагментов в списке нет — обновляется только выбранная запись,
   // без перезагрузки списка на каждое сохранение при наборе текста.
