@@ -96,6 +96,12 @@ async function setup(
       refreshSelectedNote: vi.fn(async () => undefined),
       hasBusyNoteContentUpdates: vi.fn(() => false),
     }),
+    useNoteContent: () => ({
+      flushAllNoteContent: vi.fn(async () => undefined),
+    }),
+    useNoteUpdate: () => ({
+      flushAllNoteUpdates: vi.fn(async () => undefined),
+    }),
     useNotesApp: () => ({
       isNotesSpaceInitialized,
     }),
@@ -120,6 +126,7 @@ async function setup(
       displayedSnippets,
     }),
     useSnippetUpdate: () => ({
+      flushAllUpdates: vi.fn(async () => undefined),
       hasBusyContentUpdates: vi.fn(() => false),
     }),
     useSonner: () => ({
