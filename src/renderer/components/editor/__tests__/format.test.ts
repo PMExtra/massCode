@@ -2,6 +2,7 @@ import { redo, undo, undoDepth } from '@codemirror/commands'
 import { json } from '@codemirror/lang-json'
 import { language } from '@codemirror/language'
 import { EditorSelection, EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
   computed,
@@ -21,6 +22,7 @@ const mock = vi.hoisted(() => ({
   invoke: vi.fn(),
   flush: vi.fn(),
   queue: vi.fn(),
+  busy: vi.fn(() => false),
   loadLanguage: vi.fn(),
   created: vi.fn(),
   sonner: vi.fn(),
@@ -46,7 +48,7 @@ vi.mock('@/composables', () => ({
     flushSnippetContent: mock.flush,
     addToUpdateContentQueue: mock.queue,
     getPendingContentUpdate: () => undefined,
-    isContentUpdateBusy: () => false,
+    isContentUpdateBusy: mock.busy,
   }),
   useResizeHandle: () => {},
   useDonations: () => ({}),
@@ -102,6 +104,7 @@ vi.mock('@codemirror/view', async (importOriginal) => {
 })
 beforeEach(() => {
   vi.clearAllMocks()
+  mock.busy.mockReturnValue(false)
   mock.loadLanguage.mockResolvedValue(undefined)
   mock.source = 'const x=1'
   mock.vault = 'one'
@@ -499,5 +502,21 @@ it('keeps Find focus pending until the selected document and language are applie
   await pending
   await nextTick()
   expect(focusInput).toHaveBeenCalledTimes(1)
+  app.unmount()
+})
+it('saves text reverted to the record value while an edit is still queued', async () => {
+  const { app } = await setup()
+  const edit = (insert: string) => {
+    const from = 0
+    const to = mock.cm.state.doc.length
+    mock.cm.dispatch({ changes: { from, to, insert } })
+    for (const listener of mock.cm.state.facet(EditorView.updateListener))
+      listener({ docChanged: true, selectionSet: false, view: mock.cm } as any)
+  }
+  edit('const x=2')
+  expect(mock.queue).toHaveBeenLastCalledWith(1, 2, { value: 'const x=2' })
+  mock.busy.mockReturnValue(true)
+  edit('const x=1')
+  expect(mock.queue).toHaveBeenLastCalledWith(1, 2, { value: 'const x=1' })
   app.unmount()
 })

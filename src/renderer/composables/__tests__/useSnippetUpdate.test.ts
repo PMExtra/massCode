@@ -94,6 +94,104 @@ describe('snippet content persistence', () => {
   })
 })
 
+describe('partial fragment field updates', () => {
+  // Сервер применяет PATCH частично, как storage.updateSnippetContent.
+  async function setupWithServer() {
+    const context = await setup()
+    const stored = { label: 'main', language: 'javascript', value: 'old' }
+    context.updateSnippetContent.mockImplementation(async (...args) => {
+      Object.assign(stored, args[2])
+    })
+    return { ...context, stored }
+  }
+
+  it('persists typing and a language change made within the debounce window', async () => {
+    const context = await setupWithServer()
+    context.addToUpdateContentQueue(1, 11, { value: 'typed' })
+    context.addToUpdateContentQueue(1, 11, { language: 'python' })
+    await context.flushSnippetContent(1, 11)
+    expect(context.updateSnippetContent).toHaveBeenCalledExactlyOnceWith(
+      1,
+      11,
+      { value: 'typed', language: 'python' },
+    )
+    expect(context.stored).toEqual({
+      label: 'main',
+      language: 'python',
+      value: 'typed',
+    })
+  })
+
+  it('does not revert a language change with typing that follows it', async () => {
+    const context = await setupWithServer()
+    let finish!: () => void
+    context.updateSnippetContent.mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      Object.assign(context.stored, args[2])
+    })
+    context.addToUpdateContentQueue(1, 11, { language: 'python' })
+    const flushing = context.flushSnippetContent(1, 11)
+    context.addToUpdateContentQueue(1, 11, { value: 'typed' })
+    finish()
+    await flushing
+    await vi.advanceTimersByTimeAsync(500)
+    expect(context.updateSnippetContent).toHaveBeenLastCalledWith(1, 11, {
+      value: 'typed',
+    })
+    expect(context.stored).toEqual({
+      label: 'main',
+      language: 'python',
+      value: 'typed',
+    })
+  })
+
+  it('does not revert a rename with typing that follows it', async () => {
+    const context = await setupWithServer()
+    context.addToUpdateContentQueue(1, 11, { label: 'renamed' })
+    await vi.advanceTimersByTimeAsync(200)
+    context.addToUpdateContentQueue(1, 11, { value: 'typed' })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(context.updateSnippetContent).toHaveBeenCalledExactlyOnceWith(
+      1,
+      11,
+      { label: 'renamed', value: 'typed' },
+    )
+    expect(context.stored).toEqual({
+      label: 'renamed',
+      language: 'javascript',
+      value: 'typed',
+    })
+  })
+
+  it('keeps fields of a failed save when newer input is queued', async () => {
+    const context = await setupWithServer()
+    let fail!: (error: Error) => void
+    context.updateSnippetContent.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          fail = reject
+        }),
+    )
+    context.addToUpdateContentQueue(1, 11, { language: 'python' })
+    const flushing = context.flushSnippetContent(1, 11)
+    context.addToUpdateContentQueue(1, 11, { value: 'typed' })
+    fail(new Error('WRITE_DENIED'))
+    await expect(flushing).rejects.toThrow('WRITE_DENIED')
+    expect(context.getPendingContentUpdate(1, 11)).toEqual({
+      language: 'python',
+      value: 'typed',
+    })
+    await context.flushSnippetContent(1, 11)
+    expect(context.stored).toEqual({
+      label: 'main',
+      language: 'python',
+      value: 'typed',
+    })
+  })
+})
+
 describe('snippet metadata debounce', () => {
   it.each([true, false])(
     'preserves both fields when description is first: %s',

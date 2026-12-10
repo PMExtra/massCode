@@ -2,7 +2,12 @@
 import { Button } from '@/components/ui/shadcn/button'
 import * as Command from '@/components/ui/shadcn/command'
 import * as Popover from '@/components/ui/shadcn/popover'
-import { useApp, useEditor, useSnippets } from '@/composables'
+import {
+  useApp,
+  useEditor,
+  useSnippets,
+  useSnippetUpdate,
+} from '@/composables'
 import { i18n } from '@/electron'
 import { Check } from 'lucide-vue-next'
 import { languages } from './grammars/languages'
@@ -13,8 +18,8 @@ const {
   selectedSnippetContent,
   selectedSnippet,
   selectedSnippetRecordStatus,
-  updateSnippetContent,
 } = useSnippets()
+const { addToUpdateContentQueue, flushSnippetContent } = useSnippetUpdate()
 const { state } = useApp()
 
 const isOpen = ref(false)
@@ -25,22 +30,22 @@ function onSelect(value: string) {
 
   const content = selectedSnippetContent.value
 
-  // value === undefined: тело фрагмента ещё не загружено, смена языка
-  // отправила бы пустой контент.
   if (
     selectedSnippetRecordStatus.value !== 'ready'
     || selectedSnippet.value?.id !== state.snippetId
     || !content
-    || content.value === undefined
   ) {
     return
   }
 
-  updateSnippetContent(selectedSnippet.value.id, content.id, {
-    label: content.label,
-    value: content.value,
-    language: value,
-  })
+  // Через очередь: язык сливается с ожидающим/отправляемым вводом, поэтому
+  // ни несохранённый текст, ни сам язык не перетираются устаревшей записью.
+  // Сразу сбрасываем очередь, чтобы подсветка сменилась без дебаунса.
+  const snippetId = selectedSnippet.value.id
+  addToUpdateContentQueue(snippetId, content.id, { language: value })
+  flushSnippetContent(snippetId, content.id).catch(error =>
+    console.error(error),
+  )
 }
 
 const selectedLanguageName = computed(() => {

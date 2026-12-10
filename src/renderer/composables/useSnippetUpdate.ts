@@ -1,5 +1,5 @@
 import type {
-  SnippetContentsAdd,
+  SnippetContentsUpdate,
   SnippetsUpdate,
 } from '../services/api/generated'
 import { isRetriableSaveError } from '@/utils'
@@ -11,10 +11,12 @@ interface UpdateQueueItem {
   data: SnippetsUpdate
 }
 
+// Только изменённые поля фрагмента: PATCH частичный, поэтому смена языка
+// или имени не перетирает несохранённый текст (и наоборот).
 interface UpdateContentQueueItem {
   snippetId: number
   contentId: number
-  data: SnippetContentsAdd
+  data: SnippetContentsUpdate
 }
 
 const UPDATE_DEBOUNCE_TIME = 500
@@ -123,8 +125,13 @@ function flushContentUpdate(key: string): Promise<void> {
       shouldRetry = isRetriableSaveError(error)
       // Даже постоянная ошибка оставляет несохранённый текст доступным
       // для явного retry; автоматический backoff — только для временных.
-      if (!updateContentQueue.value.has(key))
-        updateContentQueue.value.set(key, update)
+      // Более свежие поля приоритетнее, но поля неудачного запроса, которых
+      // нет в новом вводе, не должны потеряться.
+      const queued = updateContentQueue.value.get(key)
+      updateContentQueue.value.set(
+        key,
+        queued ? { ...queued, data: { ...update.data, ...queued.data } } : update,
+      )
       throw error
     }
     finally {
@@ -188,11 +195,15 @@ function addToUpdateQueue(snippetId: number, data: SnippetsUpdate) {
 function addToUpdateContentQueue(
   snippetId: number,
   contentId: number,
-  data: SnippetContentsAdd,
+  data: SnippetContentsUpdate,
 ) {
   markUserEdit()
   const key = getContentUpdateKey(snippetId, contentId)
-  updateContentQueue.value.set(key, { snippetId, contentId, data })
+  updateContentQueue.value.set(key, {
+    snippetId,
+    contentId,
+    data: { ...updateContentQueue.value.get(key)?.data, ...data },
+  })
   retryAttemptsByKey.value.delete(key)
 
   if (inFlightContentKeys.value.has(key)) {
