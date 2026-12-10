@@ -7,6 +7,7 @@ import {
   useSnippetUpdate,
 } from '@/composables'
 import { i18n } from '@/electron'
+import { createTabRename } from './tabRename'
 
 interface Props {
   id: number
@@ -16,9 +17,17 @@ interface Props {
 
 const props = defineProps<Props>()
 
-const { selectedSnippet, selectedSnippetRecordStatus, deleteSnippetContent }
-  = useSnippets()
-const { addToUpdateContentQueue, isContentUpdateBusy } = useSnippetUpdate()
+const {
+  selectedSnippet,
+  selectedSnippetRecordStatus,
+  deleteSnippetContent,
+  getFolderDefaultLanguage,
+} = useSnippets()
+const {
+  addToUpdateContentQueue,
+  getPendingContentUpdate,
+  isContentUpdateBusy,
+} = useSnippetUpdate()
 const { confirm } = useDialog()
 const { highlightedSnippetIds, highlightedFolderIds, state } = useApp()
 
@@ -27,6 +36,7 @@ const isEdit = ref(false)
 const editName = ref('')
 const pendingName = ref<string>()
 let renameRequested = false
+const rename = createTabRename()
 
 watch(
   () => {
@@ -45,23 +55,69 @@ const name = computed({
   },
   set(v: string) {
     editName.value = v
-    const content = selectedSnippet.value?.contents.find(
-      content => content.id === props.id,
-    )
-
-    if (
-      selectedSnippetRecordStatus.value !== 'ready'
-      || selectedSnippet.value?.id !== state.snippetId
-      || !content
-      || content.value === undefined
-    ) {
+    const target = getRenameTarget()
+    if (!target)
       return
-    }
 
     pendingName.value = v
-    addToUpdateContentQueue(selectedSnippet.value.id, content.id, { label: v })
+    addToUpdateContentQueue(
+      target.snippetId,
+      props.id,
+      rename.input(target.current, v),
+    )
   },
 })
+
+// Текущее состояние фрагмента с учётом ещё не сохранённых правок из очереди:
+// язык определяется относительно того, что пользователь видит сейчас.
+function getRenameTarget() {
+  const snippet = selectedSnippet.value
+  const content = snippet?.contents.find(content => content.id === props.id)
+
+  // value === undefined: тело фрагмента ещё не загружено, переименование
+  // отправило бы пустой контент.
+  if (
+    selectedSnippetRecordStatus.value !== 'ready'
+    || !snippet
+    || snippet.id !== state.snippetId
+    || !content
+    || content.value === undefined
+  ) {
+    return
+  }
+
+  const pending = getPendingContentUpdate(snippet.id, content.id)
+  return {
+    snippetId: snippet.id,
+    folderId: snippet.folder?.id || null,
+    current: {
+      label: content.label,
+      language: content.language,
+      value: content.value,
+      ...pending,
+    },
+  }
+}
+
+function finishEdit(confirmed: boolean) {
+  if (!isEdit.value)
+    return
+
+  isEdit.value = false
+  const target = confirmed ? getRenameTarget() : undefined
+  if (!target) {
+    rename.cancel()
+    return
+  }
+
+  const update = rename.confirm(
+    target.current,
+    editName.value,
+    getFolderDefaultLanguage(target.folderId),
+  )
+  if (update)
+    addToUpdateContentQueue(target.snippetId, props.id, update)
+}
 
 function onClickContextMenu() {
   highlightedSnippetIds.value.clear()
@@ -69,6 +125,7 @@ function onClickContextMenu() {
 }
 
 function startEdit() {
+  rename.cancel()
   editName.value = name.value
   isEdit.value = true
 }
@@ -168,9 +225,9 @@ async function onDelete() {
           class="h-5 w-full min-w-0 rounded-none px-0 py-0 text-sm font-medium"
           @mousedown.stop
           @keydown.stop
-          @blur="isEdit = false"
-          @keydown.enter.prevent="isEdit = false"
-          @keydown.esc="isEdit = false"
+          @blur="finishEdit(true)"
+          @keydown.enter.prevent="finishEdit(true)"
+          @keydown.esc="finishEdit(false)"
         />
       </div>
     </div>
