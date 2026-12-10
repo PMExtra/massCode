@@ -3,9 +3,11 @@ import { ref } from 'vue'
 
 globalThis.ref = ref
 
-async function setup() {
+async function setup(isRetriable = false) {
   vi.resetModules()
   vi.useFakeTimers()
+  const invoke = vi.fn(async (..._args: unknown[]) => true)
+  vi.doMock('@/electron', () => ({ ipc: { invoke } }))
   const updateSnippet = vi.fn(async () => undefined)
   const updateSnippetContent = vi.fn(
     async (..._args: unknown[]): Promise<void> => undefined,
@@ -14,9 +16,9 @@ async function setup() {
     useSnippets: () => ({ updateSnippet, updateSnippetContent }),
   }))
   vi.doMock('../useStorageMutation', () => ({ markUserEdit: vi.fn() }))
-  vi.doMock('@/utils', () => ({ isRetriableSaveError: () => false }))
+  vi.doMock('@/utils', () => ({ isRetriableSaveError: () => isRetriable }))
   const { useSnippetUpdate } = await import('../useSnippetUpdate')
-  return { ...useSnippetUpdate(), updateSnippet, updateSnippetContent }
+  return { ...useSnippetUpdate(), invoke, updateSnippet, updateSnippetContent }
 }
 
 afterEach(() => {
@@ -283,5 +285,103 @@ describe('flush before quit: ordering and retries', () => {
       content('latest'),
     )
     expect(context.hasBusyContentUpdates()).toBe(false)
+  })
+})
+
+describe('save recovery staging', () => {
+  const content = (value: string) => ({
+    label: 'main',
+    language: 'javascript',
+    value,
+  })
+  const draft = (value: string) => ({
+    kind: 'snippet-content',
+    snippetId: 1,
+    contentId: 11,
+    data: content(value),
+  })
+  const target = { kind: 'snippet-content', snippetId: 1, contentId: 11 }
+
+  it('does not touch the recovery area when saves succeed', async () => {
+    const context = await setup()
+    context.addToUpdateContentQueue(1, 11, content('ok'))
+    await context.flushSnippetContent(1, 11)
+    expect(context.invoke).not.toHaveBeenCalled()
+  })
+
+  it('stages the latest draft on a final failure and clears it after a later success', async () => {
+    const context = await setup()
+    context.updateSnippetContent.mockRejectedValueOnce(
+      new Error('WRITE_DENIED'),
+    )
+    context.addToUpdateContentQueue(1, 11, content('lost'))
+    await expect(context.flushSnippetContent(1, 11)).rejects.toThrow()
+    expect(context.invoke).toHaveBeenCalledExactlyOnceWith(
+      'system:recovery-stage',
+      draft('lost'),
+    )
+    context.addToUpdateContentQueue(1, 11, content('saved'))
+    await context.flushSnippetContent(1, 11)
+    expect(context.invoke).toHaveBeenLastCalledWith(
+      'system:recovery-discard',
+      expect.objectContaining(target),
+    )
+    // Следующие успешные сохранения больше не ходят в recovery-область.
+    context.addToUpdateContentQueue(1, 11, content('again'))
+    await context.flushSnippetContent(1, 11)
+    expect(context.invoke).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not stage transient failures that are retried', async () => {
+    const context = await setup(true)
+    context.updateSnippetContent.mockRejectedValueOnce(new Error('503'))
+    context.addToUpdateContentQueue(1, 11, content('retry'))
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(context.updateSnippetContent).toHaveBeenCalledTimes(2)
+    expect(context.invoke).not.toHaveBeenCalled()
+  })
+
+  it('reports queued and in-flight drafts as unsaved for quit staging', async () => {
+    const context = await setup()
+    context.updateSnippetContent.mockImplementationOnce(
+      () => new Promise<void>(() => {}),
+    )
+    context.addToUpdateContentQueue(1, 11, content('hung'))
+    await vi.advanceTimersByTimeAsync(500)
+    context.addToUpdateContentQueue(2, 22, content('queued'))
+    expect(context.getUnsavedContentDrafts()).toEqual([
+      draft('hung'),
+      { ...draft('queued'), snippetId: 2, contentId: 22 },
+    ])
+    // Новый ввод того же фрагмента вытесняет летящий payload.
+    context.addToUpdateContentQueue(1, 11, content('newer'))
+    expect(context.getUnsavedContentDrafts()).toContainEqual(draft('newer'))
+    expect(context.getUnsavedContentDrafts()).toHaveLength(2)
+  })
+
+  it('keeps a newer draft staged on quit when the older in-flight save succeeds', async () => {
+    const context = await setup()
+    const { useSaveRecoveryStaging } = await import('../useSaveRecoveryStaging')
+    let finish!: () => void
+    context.updateSnippetContent.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    context.addToUpdateContentQueue(1, 11, content('old'))
+    await vi.advanceTimersByTimeAsync(500)
+    context.addToUpdateContentQueue(1, 11, content('newer'))
+    // Таймаут выхода: несохранённое откладывается, пока старый PATCH летит.
+    await Promise.all(
+      context.getUnsavedContentDrafts().map(useSaveRecoveryStaging().stageDraft),
+    )
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(context.invoke).toHaveBeenCalledExactlyOnceWith(
+      'system:recovery-stage',
+      draft('newer'),
+    )
   })
 })

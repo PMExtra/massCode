@@ -21,6 +21,11 @@ import { moveSecretsToVault } from '../../http/secrets'
 import i18n from '../../i18n'
 import { activateLicense } from '../../license'
 import { requestLifecycleAction } from '../../lifecycle'
+import {
+  discardSaveRecovery,
+  listSaveRecovery,
+  stageSaveRecovery,
+} from '../../saveRecovery'
 import { getCloudDownloadStatus } from '../../storage/providers/markdown/cloudDownloads'
 import {
   getHttpPaths,
@@ -190,6 +195,12 @@ export function registerSystemHandlers() {
   })
 
   ipcMain.handle('system:install-update', () => installDownloadedUpdate())
+
+  ipcMain.handle('system:recovery-stage', (_, draft: unknown) =>
+    stageSaveRecovery(draft))
+  ipcMain.handle('system:recovery-list', () => listSaveRecovery())
+  ipcMain.handle('system:recovery-discard', (_, target: unknown) =>
+    discardSaveRecovery(target))
 
   ipcMain.handle('system:api-token-generate', () => {
     return generateIntegrationToken()

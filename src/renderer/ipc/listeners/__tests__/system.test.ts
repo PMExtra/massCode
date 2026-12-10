@@ -31,6 +31,9 @@ async function setup(
   const shouldSkipStorageSyncRefresh = vi.fn(() => storageSyncBusy.value)
   const setSemanticIndexingStatus = vi.fn()
   const refreshSemanticIndexingStatus = vi.fn(async () => undefined)
+  const flushSnippetUpdates = vi.fn(async () => undefined)
+  const stageDraft = vi.fn(async (_draft: unknown) => undefined)
+  const send = vi.fn()
 
   vi.doMock('@/composables', () => ({
     initCodeSpace: vi.fn(async () => undefined),
@@ -98,6 +101,9 @@ async function setup(
     }),
     useNoteContent: () => ({
       flushAllNoteContent: vi.fn(async () => undefined),
+      getUnsavedNoteDrafts: () => [
+        { kind: 'note-content', noteId: 3, content: 'note' },
+      ],
     }),
     useNoteUpdate: () => ({
       flushAllNoteUpdates: vi.fn(async () => undefined),
@@ -125,8 +131,17 @@ async function setup(
       selectFirstSnippet: vi.fn(),
       displayedSnippets,
     }),
+    useSaveRecoveryStaging: () => ({ stageDraft }),
     useSnippetUpdate: () => ({
-      flushAllUpdates: vi.fn(async () => undefined),
+      flushAllUpdates: flushSnippetUpdates,
+      getUnsavedContentDrafts: () => [
+        {
+          kind: 'snippet-content',
+          snippetId: 1,
+          contentId: 2,
+          data: { label: 'a', language: 'js', value: 'code' },
+        },
+      ],
       hasBusyContentUpdates: vi.fn(() => false),
     }),
     useSonner: () => ({
@@ -145,7 +160,11 @@ async function setup(
         ipcHandlers.set(channel, handler)
       }),
       invoke: vi.fn(),
+      send,
     },
+  }))
+  vi.doMock('@/composables/spaces/http/runtimeNavigation', () => ({
+    httpRuntimeNavigation: { confirmLeave: vi.fn(async () => true) },
   }))
 
   vi.doMock('@/services/api', () => ({
@@ -181,6 +200,9 @@ async function setup(
   registerSystemListeners()
 
   return {
+    flushSnippetUpdates,
+    send,
+    stageDraft,
     getNotesGraph,
     getFolders,
     getTags,
@@ -306,5 +328,32 @@ it('requests a post-sync graph refresh instead of joining a pre-sync read', asyn
   await vi.advanceTimersByTimeAsync(300)
   expect(context.getNotesGraph).toHaveBeenCalledExactlyOnceWith({
     fresh: true,
+  })
+})
+
+describe('save recovery on leave', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('stages snippet and note drafts left unsaved by a failed flush', async () => {
+    const context = await setup('code')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    context.flushSnippetUpdates.mockRejectedValueOnce(new Error('WRITE_DENIED'))
+    await context.ipcHandlers.get('system:confirm-leave')!(undefined, { id: 1 })
+    expect(context.stageDraft.mock.calls.map(([draft]) => draft)).toEqual([
+      expect.objectContaining({ kind: 'snippet-content', snippetId: 1 }),
+      expect.objectContaining({ kind: 'note-content', noteId: 3 }),
+    ])
+    expect(context.send).toHaveBeenCalledWith('system:confirm-leave-result', {
+      id: 1,
+      allowed: true,
+    })
+  })
+
+  it('stages nothing when every save succeeds', async () => {
+    const context = await setup('code')
+    await context.ipcHandlers.get('system:confirm-leave')!(undefined, { id: 2 })
+    expect(context.stageDraft).not.toHaveBeenCalled()
   })
 })
