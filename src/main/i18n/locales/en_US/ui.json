@@ -2070,5 +2070,16 @@
         "openSettings": "Click to open settings"
       }
     }
+  },
+  "saveRecovery": {
+    "title": "Recover unsaved changes?",
+    "description": "Some changes could not be saved last time and were kept in a temporary folder. Recover them or discard them. If you close this dialog, you will be asked again on next launch.",
+    "recover": "Recover",
+    "overwrite": "Overwrite",
+    "discard": "Discard",
+    "later": "Later",
+    "conflict": "This item was changed after these edits were kept. Recovering will overwrite the current version; copy the text first if you want to compare.",
+    "missing": "This item no longer exists. Copy the text to keep it.",
+    "recoverFailed": "Could not recover the changes. They are still kept for the next attempt."
   }
 }

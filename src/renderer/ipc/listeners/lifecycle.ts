@@ -5,9 +5,11 @@ import { ipc } from '@/electron'
 export const EDITOR_FLUSH_TIMEOUT_MS = 10_000
 
 // Best effort: ошибка или таймаут сохранения не запрещают выход, иначе
-// постоянная ошибка записи не дала бы закрыть приложение вовсе.
+// постоянная ошибка записи не дала бы закрыть приложение вовсе. Всё, что так и
+// не записалось, откладывается в recovery-область до разрешения выхода.
 async function flushEditorUpdatesBeforeLeave(
   flushEditorUpdates: () => Promise<unknown>,
+  stageUnsavedEdits: () => Promise<unknown>,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -23,6 +25,7 @@ async function flushEditorUpdatesBeforeLeave(
   }
   catch (error) {
     console.error('Failed to flush pending edits before leaving:', error)
+    await stageUnsavedEdits().catch(console.error)
   }
   finally {
     clearTimeout(timer)
@@ -32,6 +35,7 @@ async function flushEditorUpdatesBeforeLeave(
 export function registerLifecycleListener(
   flushMathWrites: () => Promise<void>,
   flushEditorUpdates: () => Promise<unknown>,
+  stageUnsavedEdits: () => Promise<unknown>,
 ) {
   ipc.on('system:confirm-leave', async (_, payload: { id: number }) => {
     let allowed = false
@@ -39,7 +43,7 @@ export function registerLifecycleListener(
       if (await httpRuntimeNavigation.confirmLeave()) {
         await Promise.all([
           flushMathWrites(),
-          flushEditorUpdatesBeforeLeave(flushEditorUpdates),
+          flushEditorUpdatesBeforeLeave(flushEditorUpdates, stageUnsavedEdits),
         ])
         allowed = true
       }

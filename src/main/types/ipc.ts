@@ -78,6 +78,9 @@ type SystemAction =
   | 'cloud-download-status'
   | 'cloud-download-progress'
   | 'notes-asset-ready'
+  | 'recovery-stage'
+  | 'recovery-list'
+  | 'recovery-discard'
   | 'error'
 type PrettierAction = 'format'
 type FsAction =
@@ -331,4 +334,37 @@ export interface RuntimeInfo {
   node: string
   v8: string
   os: string
+}
+
+// Несохранённая правка, отложенная в recovery-область после сбоя сохранения.
+// data фрагмента содержит только несохранённые поля (как и PATCH).
+export type SaveRecoveryDraft =
+  | {
+    kind: 'snippet-content'
+    snippetId: number
+    contentId: number
+    data: { label?: string, language?: string, value?: string | null }
+  }
+  | { kind: 'note-content', noteId: number, content: string }
+
+export type SaveRecoveryTarget =
+  | { kind: 'snippet-content', snippetId: number, contentId: number }
+  | { kind: 'note-content', noteId: number }
+
+export interface SaveRecoveryEntry {
+  id: string
+  draft: SaveRecoveryDraft
+  // updatedAt записи на момент отложения: более новая запись при
+  // восстановлении означает, что её успели изменить.
+  baseUpdatedAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+// saved — запись уже содержит этот текст, recovery-файл не нужен.
+export type SaveRecoveryStatus = 'ready' | 'conflict' | 'missing' | 'saved'
+
+export interface SaveRecoveryItem extends SaveRecoveryEntry {
+  name: string | null
+  status: SaveRecoveryStatus
 }
