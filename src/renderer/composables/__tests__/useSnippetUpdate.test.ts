@@ -166,3 +166,141 @@ describe('snippet metadata debounce', () => {
     expect(context.updateSnippet).toHaveBeenCalledWith(2, { name: 'B' })
   })
 })
+
+describe('flush before quit', () => {
+  const content = (value: string) => ({
+    label: 'main',
+    language: 'javascript',
+    value,
+  })
+
+  it('saves debounced content and metadata of every snippet immediately', async () => {
+    const context = await setup()
+    context.addToUpdateContentQueue(1, 11, content('first'))
+    context.addToUpdateContentQueue(2, 22, content('second'))
+    context.addToUpdateQueue(1, { name: 'Renamed' })
+    await context.flushAllUpdates()
+    expect(context.updateSnippetContent).toHaveBeenCalledWith(
+      1,
+      11,
+      content('first'),
+    )
+    expect(context.updateSnippetContent).toHaveBeenCalledWith(
+      2,
+      22,
+      content('second'),
+    )
+    expect(context.updateSnippet).toHaveBeenCalledExactlyOnceWith(1, {
+      name: 'Renamed',
+    })
+    expect(context.hasBusyContentUpdates()).toBe(false)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(context.updateSnippetContent).toHaveBeenCalledTimes(2)
+    expect(context.updateSnippet).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for in-flight metadata and content saves', async () => {
+    const context = await setup()
+    let finishContent!: () => void
+    let finishMetadata!: () => void
+    context.updateSnippetContent.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishContent = resolve
+        }),
+    )
+    context.updateSnippet.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finishMetadata = () => resolve(undefined)
+        }),
+    )
+    context.addToUpdateContentQueue(1, 11, content('first'))
+    context.addToUpdateQueue(1, { name: 'Renamed' })
+    await vi.advanceTimersByTimeAsync(500)
+    context.addToUpdateContentQueue(1, 11, content('latest'))
+    const done = vi.fn()
+    const flushing = context.flushAllUpdates().then(done)
+    await Promise.resolve()
+    finishContent()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).not.toHaveBeenCalled()
+    finishMetadata()
+    await flushing
+    expect(context.updateSnippetContent).toHaveBeenLastCalledWith(
+      1,
+      11,
+      content('latest'),
+    )
+    expect(context.hasBusyContentUpdates()).toBe(false)
+  })
+
+  it('saves the other snippets and rejects when one save fails', async () => {
+    const context = await setup()
+    context.updateSnippetContent.mockRejectedValueOnce(
+      new Error('WRITE_DENIED'),
+    )
+    context.addToUpdateContentQueue(1, 11, content('failing'))
+    context.addToUpdateContentQueue(2, 22, content('saved'))
+    await expect(context.flushAllUpdates()).rejects.toThrow('WRITE_DENIED')
+    expect(context.updateSnippetContent).toHaveBeenCalledWith(
+      2,
+      22,
+      content('saved'),
+    )
+    expect(context.getPendingContentUpdate(1, 11)).toEqual(content('failing'))
+  })
+})
+
+describe('flush before quit: ordering and retries', () => {
+  const content = (value: string) => ({
+    label: 'main',
+    language: 'javascript',
+    value,
+  })
+
+  it('sends newer metadata only after the in-flight PATCH settles', async () => {
+    const context = await setup()
+    let finishOld!: () => void
+    context.updateSnippet.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finishOld = () => resolve(undefined)
+        }),
+    )
+    context.addToUpdateQueue(1, { name: 'A' })
+    await vi.advanceTimersByTimeAsync(500)
+    context.addToUpdateQueue(1, { name: 'B' })
+    const flushing = context.flushAllUpdates()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(context.updateSnippet).toHaveBeenCalledTimes(1)
+    finishOld()
+    await flushing
+    expect(context.updateSnippet).toHaveBeenLastCalledWith(1, { name: 'B' })
+    expect(context.updateSnippet).toHaveBeenCalledTimes(2)
+  })
+
+  it('still sends a newer draft when the in-flight content save fails', async () => {
+    const context = await setup()
+    let failOld!: () => void
+    context.updateSnippetContent.mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          failOld = () => reject(new Error('WRITE_DENIED'))
+        }),
+    )
+    context.addToUpdateContentQueue(1, 11, content('old'))
+    await vi.advanceTimersByTimeAsync(500)
+    context.addToUpdateContentQueue(1, 11, content('latest'))
+    const flushing = context.flushAllUpdates()
+    await vi.advanceTimersByTimeAsync(0)
+    failOld()
+    await flushing
+    expect(context.updateSnippetContent).toHaveBeenLastCalledWith(
+      1,
+      11,
+      content('latest'),
+    )
+    expect(context.hasBusyContentUpdates()).toBe(false)
+  })
+})

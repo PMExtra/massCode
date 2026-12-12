@@ -116,6 +116,33 @@ async function flushNoteContent(noteId: number): Promise<void> {
     await flushContentUpdate(noteId)
 }
 
+// A failed in-flight save must not strand a newer draft on quit: if the failure
+// scheduled a resend (newer draft or transient error), try once more.
+async function flushNoteContentBeforeLeave(noteId: number): Promise<void> {
+  try {
+    await flushNoteContent(noteId)
+  }
+  catch (error) {
+    if (!contentUpdateTimers.has(noteId))
+      throw error
+    await flushNoteContent(noteId)
+  }
+}
+
+// Drain every note before the app quits or reloads.
+async function flushAllNoteContent(): Promise<void> {
+  const noteIds = new Set([
+    ...contentUpdateQueue.keys(),
+    ...inFlightContentUpdates.keys(),
+  ])
+  const results = await Promise.allSettled(
+    [...noteIds].map(flushNoteContentBeforeLeave),
+  )
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed)
+    throw failed.reason
+}
+
 function hasBusyNoteContentUpdates() {
   return contentUpdateTimers.size > 0 || inFlightContentUpdates.size > 0
 }
@@ -137,5 +164,10 @@ function updateNoteContent(noteId: number, content: string) {
 }
 
 export function useNoteContent() {
-  return { hasBusyNoteContentUpdates, flushNoteContent, updateNoteContent }
+  return {
+    flushAllNoteContent,
+    flushNoteContent,
+    hasBusyNoteContentUpdates,
+    updateNoteContent,
+  }
 }

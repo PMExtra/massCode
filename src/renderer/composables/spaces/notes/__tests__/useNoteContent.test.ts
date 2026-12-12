@@ -60,3 +60,56 @@ it('keeps a rejected draft queued so explicit retry saves it', async () => {
   expect(mock.patch).toHaveBeenCalledTimes(2)
   expect(mock.patch).toHaveBeenLastCalledWith('1', { content: 'draft' })
 })
+it('flushes every pending note before quitting, including in-flight saves', async () => {
+  let finish!: () => void
+  mock.patch
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    .mockResolvedValue(undefined)
+  const { updateNoteContent, flushAllNoteContent, hasBusyNoteContentUpdates }
+    = (await import('../useNoteContent')).useNoteContent()
+  updateNoteContent(1, 'in flight')
+  await vi.advanceTimersByTimeAsync(500)
+  updateNoteContent(1, 'latest')
+  updateNoteContent(2, 'debounced')
+  const done = vi.fn()
+  const flush = flushAllNoteContent().then(done)
+  await Promise.resolve()
+  expect(done).not.toHaveBeenCalled()
+  finish()
+  await flush
+  expect(mock.patch.mock.calls).toEqual(
+    expect.arrayContaining([
+      ['1', { content: 'latest' }],
+      ['2', { content: 'debounced' }],
+    ]),
+  )
+  expect(mock.patch).toHaveBeenCalledTimes(3)
+  expect(hasBusyNoteContentUpdates()).toBe(false)
+})
+it('still sends a newer note draft when the in-flight save fails on quit', async () => {
+  let failOld!: () => void
+  mock.patch
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          failOld = () => reject(new Error('WRITE_DENIED'))
+        }),
+    )
+    .mockResolvedValue(undefined)
+  const { updateNoteContent, flushAllNoteContent, hasBusyNoteContentUpdates }
+    = (await import('../useNoteContent')).useNoteContent()
+  updateNoteContent(1, 'old')
+  await vi.advanceTimersByTimeAsync(500)
+  updateNoteContent(1, 'latest')
+  const flush = flushAllNoteContent()
+  await Promise.resolve()
+  failOld()
+  await flush
+  expect(mock.patch).toHaveBeenLastCalledWith('1', { content: 'latest' })
+  expect(hasBusyNoteContentUpdates()).toBe(false)
+})
