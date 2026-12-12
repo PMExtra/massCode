@@ -4,6 +4,7 @@ const mock = vi.hoisted(() => ({
   confirmLeave: vi.fn(async () => true),
   on: vi.fn(),
   send: vi.fn(),
+  stageUnsavedEdits: vi.fn(async () => {}),
 }))
 
 vi.mock('@/composables/spaces/http/runtimeNavigation', () => ({
@@ -18,7 +19,11 @@ async function setup(
   const { registerLifecycleListener, EDITOR_FLUSH_TIMEOUT_MS } = await import(
     '../lifecycle'
   )
-  registerLifecycleListener(flushMathWrites, flushEditorUpdates)
+  registerLifecycleListener(
+    flushMathWrites,
+    flushEditorUpdates,
+    mock.stageUnsavedEdits,
+  )
   const listener = mock.on.mock.calls[0]![1] as (
     event: unknown,
     payload: { id: number },
@@ -30,6 +35,7 @@ beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
   mock.confirmLeave.mockResolvedValue(true)
+  mock.stageUnsavedEdits.mockResolvedValue(undefined)
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -57,6 +63,7 @@ describe('lifecycle confirm-leave', () => {
       id: 1,
       allowed: true,
     })
+    expect(mock.stageUnsavedEdits).not.toHaveBeenCalled()
   })
 
   it('does not flush when the leave is cancelled', async () => {
@@ -71,13 +78,37 @@ describe('lifecycle confirm-leave', () => {
     })
   })
 
-  it('still allows leaving when a save fails', async () => {
+  it('stages unsaved edits and still allows leaving when a save fails', async () => {
+    let finishStaging!: () => void
+    mock.stageUnsavedEdits.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishStaging = resolve
+        }),
+    )
     const { listener } = await setup(async () => {
       throw new Error('WRITE_DENIED')
     })
-    await listener(undefined, { id: 3 })
+    const pending = listener(undefined, { id: 3 })
+    await vi.waitFor(() => expect(mock.stageUnsavedEdits).toHaveBeenCalledOnce())
+    // Выход разрешается только после записи в recovery-область.
+    expect(mock.send).not.toHaveBeenCalled()
+    finishStaging()
+    await pending
     expect(mock.send).toHaveBeenCalledWith('system:confirm-leave-result', {
       id: 3,
+      allowed: true,
+    })
+  })
+
+  it('still allows leaving when staging fails too', async () => {
+    mock.stageUnsavedEdits.mockRejectedValueOnce(new Error('ENOSPC'))
+    const { listener } = await setup(async () => {
+      throw new Error('WRITE_DENIED')
+    })
+    await listener(undefined, { id: 5 })
+    expect(mock.send).toHaveBeenCalledWith('system:confirm-leave-result', {
+      id: 5,
       allowed: true,
     })
   })
@@ -88,8 +119,10 @@ describe('lifecycle confirm-leave', () => {
     const pending = listener(undefined, { id: 4 })
     await vi.advanceTimersByTimeAsync(timeout - 1)
     expect(mock.send).not.toHaveBeenCalled()
+    expect(mock.stageUnsavedEdits).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     await pending
+    expect(mock.stageUnsavedEdits).toHaveBeenCalledOnce()
     expect(mock.send).toHaveBeenCalledWith('system:confirm-leave-result', {
       id: 4,
       allowed: true,

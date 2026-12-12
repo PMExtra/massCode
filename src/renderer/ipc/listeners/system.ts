@@ -18,6 +18,7 @@ import {
   useNotesGraph,
   useNoteTags,
   useNoteUpdate,
+  useSaveRecoveryStaging,
   useSemanticIndexing,
   useSnippets,
   useSnippetUpdate,
@@ -43,8 +44,11 @@ const {
   getSnippets,
   refreshSelectedSnippet,
 } = useSnippets()
-const { hasBusyContentUpdates, flushAllUpdates: flushSnippetUpdates }
-  = useSnippetUpdate()
+const {
+  hasBusyContentUpdates,
+  flushAllUpdates: flushSnippetUpdates,
+  getUnsavedContentDrafts,
+} = useSnippetUpdate()
 const { shouldSkipStorageSyncRefresh } = useStorageMutation()
 const {
   reloadFromDisk: reloadMathFromDisk,
@@ -61,9 +65,10 @@ const { isNotesSpaceInitialized } = useNotesApp()
 const { getNoteFolders } = useNoteFolders()
 const { hasBusyNoteContentUpdates, getNotes, refreshSelectedNote } = useNotes()
 const { getNoteTags } = useNoteTags()
-const { flushAllNoteContent } = useNoteContent()
+const { flushAllNoteContent, getUnsavedNoteDrafts } = useNoteContent()
 const { flushAllNoteUpdates } = useNoteUpdate()
 const { getNotesDashboard } = useNotesDashboard()
+const { stageDraft } = useSaveRecoveryStaging()
 const { getNotesGraph } = useNotesGraph()
 const { sonner } = useSonner()
 const { refreshCloudDownloadStatus, setCloudDownloadStatus }
@@ -202,8 +207,20 @@ async function flushEditorUpdates() {
     throw failed.reason
 }
 
+// Несохранённое после неудачного сброса уходит в recovery-область: при
+// следующем запуске пользователю предложат восстановить эти правки.
+async function stageUnsavedEdits() {
+  await Promise.all(
+    [...getUnsavedContentDrafts(), ...getUnsavedNoteDrafts()].map(stageDraft),
+  )
+}
+
 export function registerSystemListeners() {
-  registerLifecycleListener(flushMathWrites, flushEditorUpdates)
+  registerLifecycleListener(
+    flushMathWrites,
+    flushEditorUpdates,
+    stageUnsavedEdits,
+  )
   ipc.on('system:deep-link', async (_, url: string) => {
     try {
       await handleDeepLink(url)

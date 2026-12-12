@@ -2,7 +2,9 @@ import type {
   SnippetContentsAdd,
   SnippetsUpdate,
 } from '../services/api/generated'
+import type { SaveRecoveryDraft } from '~/main/types/ipc'
 import { isRetriableSaveError } from '@/utils'
+import { useSaveRecoveryStaging } from './useSaveRecoveryStaging'
 import { useSnippets } from './useSnippets'
 import { markUserEdit } from './useStorageMutation'
 
@@ -24,6 +26,7 @@ const UPDATE_RETRY_TIME = 2000
 const UPDATE_RETRY_MAX_TIME = 60_000
 
 const { updateSnippetContent, updateSnippet } = useSnippets()
+const { clearStagedDraft, stageDraft } = useSaveRecoveryStaging()
 
 const updateQueue = ref<Map<string, UpdateQueueItem>>(new Map())
 const updateContentQueue = ref<Map<string, UpdateContentQueueItem>>(new Map())
@@ -37,8 +40,9 @@ const inFlightMetadataUpdates = new Set<Promise<void>>()
 const inFlightContentKeys = ref<Set<string>>(new Set())
 const inFlightContentUpdates = new Map<string, Promise<void>>()
 // Payload сохранения, которое уже ушло в API, но ещё не подтверждено:
-// GET выбранного сниппета может обогнать PATCH и вернуть прежний текст.
-const inFlightContentData = new Map<string, SnippetContentsAdd>()
+// GET выбранного сниппета может обогнать PATCH и вернуть прежний текст,
+// а при таймауте выхода летящий PATCH должен попасть в recovery-область.
+const inFlightContentItems = new Map<string, UpdateContentQueueItem>()
 const retryAttemptsByKey = ref<Map<string, number>>(new Map())
 
 function nextRetryDelay(key: string): number {
@@ -106,6 +110,20 @@ function getContentUpdateKey(snippetId: number, contentId: number) {
   return `${snippetId}-${contentId}`
 }
 
+function toRecoveryDraft({
+  snippetId,
+  contentId,
+  data,
+}: UpdateContentQueueItem): SaveRecoveryDraft {
+  const { label, language, value } = data
+  return {
+    kind: 'snippet-content',
+    snippetId,
+    contentId,
+    data: { label, language, value },
+  }
+}
+
 function flushContentUpdate(key: string): Promise<void> {
   const pending = inFlightContentUpdates.get(key)
   if (pending)
@@ -116,7 +134,7 @@ function flushContentUpdate(key: string): Promise<void> {
 
   updateContentQueue.value.delete(key)
   inFlightContentKeys.value.add(key)
-  inFlightContentData.set(key, update.data)
+  inFlightContentItems.set(key, update)
 
   const saving = (async () => {
     let failed = false
@@ -128,6 +146,11 @@ function flushContentUpdate(key: string): Promise<void> {
         update.data,
       )
       retryAttemptsByKey.value.delete(key)
+      // Сохранение прошло — ранее отложенная правка этого ключа устарела,
+      // если только в очереди нет более нового черновика: его могли отложить
+      // при выходе, пока этот PATCH ещё летел.
+      if (!updateContentQueue.value.has(key))
+        void clearStagedDraft(toRecoveryDraft(update))
     }
     catch (error) {
       failed = true
@@ -136,12 +159,16 @@ function flushContentUpdate(key: string): Promise<void> {
       // для явного retry; автоматический backoff — только для временных.
       if (!updateContentQueue.value.has(key))
         updateContentQueue.value.set(key, update)
+      // Окончательный отказ сам не повторится: последний черновик ключа
+      // откладывается в recovery-область, чтобы пережить перезапуск.
+      if (!shouldRetry)
+        void stageDraft(toRecoveryDraft(updateContentQueue.value.get(key)!))
       throw error
     }
     finally {
       inFlightContentKeys.value.delete(key)
       inFlightContentUpdates.delete(key)
-      inFlightContentData.delete(key)
+      inFlightContentItems.delete(key)
       const queued = updateContentQueue.value.get(key)
       if (queued && (!failed || shouldRetry || queued !== update)) {
         scheduleContentUpdate(
@@ -224,6 +251,15 @@ async function flushAllUpdates() {
     throw failed.reason
 }
 
+// Черновики контента, ещё не записанные на диск (в очереди или в полёте):
+// после неудачного или прерванного таймаутом сброса перед выходом.
+function getUnsavedContentDrafts(): SaveRecoveryDraft[] {
+  const items = new Map(inFlightContentItems)
+  for (const [key, item] of updateContentQueue.value)
+    items.set(key, item)
+  return [...items.values()].map(toRecoveryDraft)
+}
+
 function scheduleContentUpdate(key: string, delayMs = UPDATE_DEBOUNCE_TIME) {
   const pendingTimer = contentUpdateTimers.value.get(key)
   if (pendingTimer) {
@@ -273,7 +309,7 @@ function addToUpdateContentQueue(
 function getPendingContentUpdate(snippetId: number, contentId: number) {
   const key = getContentUpdateKey(snippetId, contentId)
   return (
-    updateContentQueue.value.get(key)?.data ?? inFlightContentData.get(key)
+    updateContentQueue.value.get(key)?.data ?? inFlightContentItems.get(key)?.data
   )
 }
 
@@ -297,6 +333,7 @@ export function useSnippetUpdate() {
     getPendingContentUpdate,
     flushAllUpdates,
     flushSnippetContent,
+    getUnsavedContentDrafts,
     hasBusyContentUpdates,
     isContentUpdateBusy,
   }

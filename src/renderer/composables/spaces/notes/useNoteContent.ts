@@ -1,3 +1,5 @@
+import type { SaveRecoveryDraft } from '~/main/types/ipc'
+import { useSaveRecoveryStaging } from '@/composables/useSaveRecoveryStaging'
 import { markPersistedStorageMutation } from '@/composables/useStorageMutation'
 import { isRetriableSaveError } from '@/utils'
 import { api } from '~/renderer/services/api'
@@ -11,6 +13,8 @@ import { notesBySearch } from './useNoteSearch'
 const contentUpdateQueue = new Map<number, string>()
 const contentUpdateTimers = new Map<number, ReturnType<typeof setTimeout>>()
 const inFlightContentUpdates = new Map<number, Promise<void>>()
+// Текст летящих PATCH: при таймауте выхода он ещё не сохранён.
+const inFlightContents = new Map<number, string>()
 const versions = new Map<number, number>()
 
 const CONTENT_UPDATE_DEBOUNCE_MS = 500
@@ -20,6 +24,8 @@ const CONTENT_UPDATE_RETRY_MS = 2000
 const CONTENT_UPDATE_RETRY_MAX_MS = 60_000
 
 const retryAttemptsByNoteId = new Map<number, number>()
+
+const { clearStagedDraft, stageDraft } = useSaveRecoveryStaging()
 
 function nextRetryDelay(noteId: number): number {
   const attempts = (retryAttemptsByNoteId.get(noteId) ?? 0) + 1
@@ -82,19 +88,34 @@ function flushContentUpdate(noteId: number): Promise<void> {
   clearTimeout(contentUpdateTimers.get(noteId))
   contentUpdateTimers.delete(noteId)
   contentUpdateQueue.delete(noteId)
+  inFlightContents.set(noteId, content)
   const version = versions.get(noteId) ?? 0
   const request = (async () => {
     try {
       markPersistedStorageMutation()
       await api.notes.patchNotesByIdContent(String(noteId), { content })
       retryAttemptsByNoteId.delete(noteId)
+      // A successful save makes an earlier staged draft of this note obsolete,
+      // unless a newer draft is queued: it may have been staged on quit while
+      // this request was still in flight.
       if (contentUpdateQueue.has(noteId))
         scheduleContentUpdate(noteId)
+      else
+        void clearStagedDraft({ kind: 'note-content', noteId })
     }
     catch (error) {
       // Keep permanent failures too, but only retry transient errors automatically.
       if (!contentUpdateQueue.has(noteId))
         contentUpdateQueue.set(noteId, content)
+      // A permanent failure will not retry by itself: stage the latest draft
+      // so it survives a restart.
+      if (!isRetriableSaveError(error)) {
+        void stageDraft({
+          kind: 'note-content',
+          noteId,
+          content: contentUpdateQueue.get(noteId)!,
+        })
+      }
       if ((versions.get(noteId) ?? 0) > version)
         scheduleContentUpdate(noteId)
       else if (isRetriableSaveError(error))
@@ -103,6 +124,7 @@ function flushContentUpdate(noteId: number): Promise<void> {
     }
     finally {
       inFlightContentUpdates.delete(noteId)
+      inFlightContents.delete(noteId)
     }
   })()
   inFlightContentUpdates.set(noteId, request)
@@ -143,6 +165,17 @@ async function flushAllNoteContent(): Promise<void> {
     throw failed.reason
 }
 
+// Drafts not yet written to disk (queued or in flight), for staging after a
+// failed or timed-out flush before leaving.
+function getUnsavedNoteDrafts(): SaveRecoveryDraft[] {
+  const contents = new Map([...inFlightContents, ...contentUpdateQueue])
+  return [...contents].map(([noteId, content]) => ({
+    kind: 'note-content',
+    noteId,
+    content,
+  }))
+}
+
 function hasBusyNoteContentUpdates() {
   return contentUpdateTimers.size > 0 || inFlightContentUpdates.size > 0
 }
@@ -167,6 +200,7 @@ export function useNoteContent() {
   return {
     flushAllNoteContent,
     flushNoteContent,
+    getUnsavedNoteDrafts,
     hasBusyNoteContentUpdates,
     updateNoteContent,
   }

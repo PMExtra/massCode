@@ -5,6 +5,7 @@ import {
   useApp,
   useCopyTracker,
   useDonationTriggers,
+  useSaveRecovery,
   useSonner,
   useTheme,
   useVaultDoctor,
@@ -228,6 +229,17 @@ async function init() {
   }
   showWhatsNewOnce()
   checkVaultHealth()
+  // Правки, не сохранённые в прошлой сессии, предлагаем после загрузки vault,
+  // чтобы восстановление не гонялось с первичной загрузкой записей.
+  const { checkSaveRecovery } = useSaveRecovery()
+  watch(
+    isAppLoading,
+    (loading) => {
+      if (!loading)
+        void checkSaveRecovery()
+    },
+    { immediate: true },
+  )
 }
 
 if (window.location.hash !== '#/http-console')
@@ -256,6 +268,7 @@ if (window.location.hash !== '#/http-console')
     <ImportsImportDialog />
     <CommandPalette />
     <HttpRuntimeLeaveDialog />
+    <SaveRecoveryDialog />
     <div
       v-if="isLoaderVisible"
       class="bg-background absolute inset-0 z-50 flex flex-col items-center justify-center"

@@ -88,7 +88,11 @@ describe('hTTP runtime editor state', () => {
       )
       const flushMathWrites = vi.fn(async () => {})
       const flushEditorUpdates = vi.fn(async () => {})
-      registerLifecycleListener(flushMathWrites, flushEditorUpdates)
+      registerLifecycleListener(
+        flushMathWrites,
+        flushEditorUpdates,
+        vi.fn(async () => {}),
+      )
       const listener = on.mock.calls[0]![1]
       if (choice === 'failed-save')
         saveCurrentRequest.mockResolvedValueOnce(false)
