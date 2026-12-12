@@ -104,7 +104,7 @@ jobs:
       # сравнении, поэтому автообновление считает сборку равной upstream 6.4.0,
       # а не более старой (как было бы с pre-release суффиксом `-build.12`).
       # Правится до сборки: версия из package.json вшивается и в renderer, и в
-      # main, и в имена файлов electron-builder.
+      # main, и в package.json внутри asar (app.getVersion()).
       - name: Set build version
         shell: bash
         run: npm pkg set version="$(node -p "require('./package.json').version")+$BUILD_SUFFIX"
@@ -115,6 +115,19 @@ jobs:
       # --publish never: сборка ветки ничего не публикует в релизы.
       - name: Package application
         run: pnpm exec electron-builder ${{ matrix.builder_args }} --publish never
+
+      # electron-builder нормализует версию через semver.clean и отбрасывает
+      # build metadata: в приложении версия 6.4.0+build.12, а в именах файлов
+      # остаётся 6.4.0. Суффикс в имена добавляется вручную.
+      - name: Add build suffix to file names
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version.split('+')[0]")"
+          for file in dist/*.dmg dist/*.zip dist/*.exe dist/*.AppImage; do
+            [ -e "$file" ] || continue
+            mv "$file" "${file/-$version/-$version+$BUILD_SUFFIX}"
+          done
+          ls -l dist
 
       # archive: false загружает файл как есть (без zip-обёртки), по одному
       # файлу на артефакт; именем артефакта становится имя файла.
