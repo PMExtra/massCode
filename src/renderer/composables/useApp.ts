@@ -42,6 +42,9 @@ const pendingCodeNavigation = ref(false)
 const isCompactListMode = ref(
   (store.app.get('ui.compactListMode') as boolean | undefined) ?? false,
 )
+const isVerticalFragmentsView = ref(
+  store.app.get('code.layout.verticalFragments') === true,
+)
 const isFocusedSnippetName = ref(false)
 const isFocusedSearch = ref(false)
 const isShowCodePreview = ref(false)
@@ -108,12 +111,20 @@ watch(isCompactListMode, (value) => {
   store.app.set('ui.compactListMode', value)
 })
 
+watch(isVerticalFragmentsView, (value) => {
+  store.app.set('code.layout.verticalFragments', value)
+})
+
 function setCodeLayoutMode(value: LayoutMode) {
   codeLayoutMode.value = value
 }
 
 function toggleCompactListMode() {
   isCompactListMode.value = !isCompactListMode.value
+}
+
+function toggleVerticalFragmentsView() {
+  isVerticalFragmentsView.value = !isVerticalFragmentsView.value
 }
 
 function toggleCodeSidebar() {
@@ -142,6 +153,7 @@ export function useApp() {
     isShowJsonVisualizer,
     isSidebarHidden,
     isSponsored,
+    isVerticalFragmentsView,
     restoreStateSnapshot,
     saveStateSnapshot,
     setCodeLayoutMode,
@@ -149,5 +161,6 @@ export function useApp() {
     stateSnapshots,
     toggleCodeSidebar,
     toggleCompactListMode,
+    toggleVerticalFragmentsView,
   }
 }

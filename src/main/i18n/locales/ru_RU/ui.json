@@ -13,7 +13,9 @@
   "contentSearch": {
     "placeholder": "Найти в содержимом",
     "previous": "Предыдущее совпадение",
-    "next": "Следующее совпадение"
+    "next": "Следующее совпадение",
+    "scopeSnippet": "Искать во всех фрагментах",
+    "scopeFragment": "Искать в текущем фрагменте"
   },
   "commandPalette": {
     "title": "Палитра команд",
@@ -1005,7 +1007,15 @@
   "snippet": {
     "untitled": "Сниппет без названия",
     "selectedMultiple": "Выбрано сниппетов: {{count}}",
-    "noSelected": "Нет выбранных сниппетов"
+    "noSelected": "Нет выбранных сниппетов",
+    "fragments": {
+      "showVertically": "Показать фрагменты вертикально",
+      "showAsTabs": "Показать фрагменты вкладками",
+      "moveUp": "Переместить выше",
+      "moveDown": "Переместить ниже",
+      "select": "Перейти к фрагменту",
+      "reorder": "Перетащите или нажмите ↑ / ↓, чтобы переместить"
+    }
   },
   "notes": {
     "untitled": "Заметка без названия",
@@ -1411,7 +1421,9 @@
     "search": "Поиск",
     "searchIn": "Поиск в {{- context}}",
     "addTag": "Добавить тег",
-    "selectLanguage": "Выбрать язык"
+    "selectLanguage": "Выбрать язык",
+    "searchLanguage": "Поиск языка...",
+    "noLanguageFound": "Язык не найден"
   },
   "cloudDownloads": {
     "downloading": "Докачивание файлов из облака: осталось {{count}}",

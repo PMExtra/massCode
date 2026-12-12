@@ -9,6 +9,7 @@ import type { MainMenuContext, MainMenuLayoutMode } from '~/main/types/menu'
 
 interface CodeMenuState {
   canFormat: boolean
+  canNormalizeLineBreaks?: boolean
   layoutMode: LayoutMode
   canPreviewCode: boolean
   isCodePreviewShown: boolean
@@ -85,6 +86,7 @@ export function createMainMenuContext(
         noteMode: null,
         canSendRequest: false,
         canFormat: options.code.canFormat,
+        canNormalizeLineBreaks: options.code.canNormalizeLineBreaks,
         canPreviewCode: options.code.canPreviewCode,
         isCodePreviewShown: options.code.isCodePreviewShown,
         canPreviewJson: options.code.canPreviewJson,

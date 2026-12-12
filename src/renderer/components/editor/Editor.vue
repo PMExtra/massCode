@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { EditSnapshot } from '@/composables/ai/edit'
 import type { NativeBridgeResult } from '@/composables/ai/nativeBridges'
+import type { ContentSearchMatch } from '@/utils/contentSearch'
 import type { Extension } from '@codemirror/state'
 import { createCodeHighlight } from '@/components/cm-extensions/codeHighlight'
 import {
@@ -11,6 +12,7 @@ import {
   useApp,
   useDonations,
   useEditor,
+  useEditorStack,
   useResizeHandle,
   useSnippets,
   useSnippetUpdate,
@@ -85,6 +87,15 @@ const {
   isShowJsonVisualizer,
   state,
 } = useApp()
+const {
+  activateFragment,
+  activeFragmentId,
+  focusedFragmentId,
+  getFragmentView,
+  getFragmentViews,
+  isStackView: isVerticalView,
+  stackRevision,
+} = useEditorStack()
 const { editorThemeName, isDark } = useTheme()
 
 const {
@@ -145,8 +156,10 @@ function createState(doc: string, support: Extension) {
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           saveEditorContent()
+          // В стопке скрытый редактор лишь подгружает активный фрагмент:
+          // пересчёт поиска сбил бы прокрутку к совпадению в стопке.
           queueMicrotask(() => {
-            if (editor === update.view)
+            if (editor === update.view && !isVerticalView.value)
               refreshContentSearch(false)
           })
         }
@@ -179,7 +192,13 @@ const previewHandleRef = ref<HTMLElement>()
 const contentSearchPanelRef = useTemplateRef('contentSearchPanelRef')
 const isContentSearchOpen = ref(false)
 const contentSearchQuery = ref('')
-const contentSearchMatches = ref<{ from: number, to: number }[]>([])
+// contentId задан для совпадений в редакторах стопки фрагментов.
+interface ContentSearchHit extends ContentSearchMatch {
+  contentId?: number
+}
+const contentSearchMatches = ref<ContentSearchHit[]>([])
+// Область поиска в стопке: активный фрагмент или весь сниппет.
+const contentSearchScope = ref<'fragment' | 'snippet'>('fragment')
 const contentSearchIndex = ref(-1)
 const previewHeight = ref(300)
 
@@ -238,6 +257,19 @@ const isSelectedSnippetContentReady = computed(
     && selectedSnippet.value?.id === state.snippetId
     && selectedSnippetContent.value?.value !== undefined,
 )
+// Фрагменты стопкой (isVerticalView): основной редактор скрыт, каждый
+// фрагмент редактируется в своём EditorStackFragment.
+// В стопке активный фрагмент меняется по фокусу, а скрытый основной редактор
+// в это время перезагружает контент — inert не должен зависеть от него,
+// иначе фокус сбрасывается.
+const isEditorAreaReady = computed(() => {
+  if (!isVerticalView.value)
+    return isSelectedSnippetContentReady.value
+  return (
+    selectedSnippetRecordStatus.value === 'ready'
+    && selectedSnippet.value?.id === state.snippetId
+  )
+})
 const unregisterAiWorkspace = useAi().registerWorkspace(() => ({
   space: 'code',
   selectedIds: [...selectedSnippetIds.value],
@@ -264,6 +296,7 @@ function readAiContext() {
     !editor
     || !content
     || !snippet
+    || isVerticalView.value
     || !isSelectedSnippetContentReady.value
     || selectedSnippetIds.value.length !== 1
     || content.id !== lastAppliedContentId
@@ -363,6 +396,44 @@ watch(displayedSnippetContent, () => {
   if (!isAvailableToCodePreview.value) {
     isShowCodePreview.value = false
   }
+})
+
+// Пока фрагменты в стопке, скрытый основной редактор не видит правок из неё.
+// При возврате к вкладкам дожидаемся сохранения и загружаем фрагмент заново.
+watch(isVerticalView, async (isVertical) => {
+  if (isVertical) {
+    updateAiContext()
+    // Поиск остаётся открытым и переходит на редакторы стопки: они
+    // пересчитают совпадения при регистрации (stackRevision).
+    contentSearchIndex.value = -1
+    return
+  }
+  // Пока очередь сохраняется, основной редактор показывает устаревший текст:
+  // блокируем ввод, чтобы он не перезаписал правки из стопки.
+  lastAppliedContentId = undefined
+  isApplyingContent.value = true
+  const snippet = displayedSnippet.value
+  if (snippet) {
+    await Promise.allSettled(
+      snippet.contents.map(content =>
+        flushSnippetContent(snippet.id, content.id),
+      ),
+    )
+  }
+  if (isUnmounted)
+    return
+  // Если во время ожидания контент уже применился, повторно не сбрасываем
+  // редактор: иначе пропадут курсор, прокрутка и история ввода.
+  await applyDisplayedContent()
+  if (isVerticalView.value)
+    return
+  contentSearchIndex.value = -1
+  refreshContentSearch(false)
+  nextTick(() => {
+    requestAnimationFrame(() => {
+      editor?.requestMeasure()
+    })
+  })
 })
 
 function getCursorPosition() {
@@ -516,7 +587,9 @@ async function applyDisplayedContent() {
   isApplyingContent.value = false
   getCursorPosition()
   updateAiContext()
-  if (contentSearchQuery.value)
+  // В стопке скрытый редактор подгружает активный фрагмент: поиск по нему
+  // не идёт, а выбор первого совпадения сбил бы навигацию по стопке.
+  if (contentSearchQuery.value && !isVerticalView.value)
     refreshContentSearch()
   focusPendingContentSearch()
 }
@@ -638,20 +711,53 @@ function focusEditor() {
 
   nextTick(() => {
     requestAnimationFrame(() => {
-      editor?.focus()
+      if (!isVerticalView.value) {
+        editor?.focus()
+        return
+      }
+      // Основной редактор скрыт: фокус получает активный фрагмент стопки.
+      // view.focus() не прокручивает стопку к началу фрагмента.
+      getFragmentView(activeFragmentId.value)?.focus()
     })
   })
 }
 
+function getSearchTargetViews() {
+  const views = getFragmentViews()
+  if (contentSearchScope.value === 'snippet')
+    return views
+  return views.filter(({ id }) => id === activeFragmentId.value)
+}
+
+function getContentSearchHits(): ContentSearchHit[] {
+  if (!isVerticalView.value) {
+    return editor
+      ? getContentSearchMatches(
+          editor.state.doc.toString(),
+          contentSearchQuery.value,
+        )
+      : []
+  }
+  return getSearchTargetViews().flatMap(({ id, view }) =>
+    getContentSearchMatches(
+      view.state.doc.toString(),
+      contentSearchQuery.value,
+    ).map(match => ({ ...match, contentId: id })),
+  )
+}
+
+function getSearchHitEditor(match: ContentSearchHit) {
+  return match.contentId === undefined
+    ? editor
+    : getFragmentView(match.contentId)
+}
+
 function refreshContentSearch(selectFirst = true) {
-  if (!editor)
+  if (!editor && !isVerticalView.value)
     return
 
   contentSearchRevision += 1
-  contentSearchMatches.value = getContentSearchMatches(
-    editor.state.doc.toString(),
-    contentSearchQuery.value,
-  )
+  contentSearchMatches.value = getContentSearchHits()
 
   if (!contentSearchMatches.value.length) {
     contentSearchIndex.value = -1
@@ -673,14 +779,20 @@ function refreshContentSearch(selectFirst = true) {
 }
 
 function selectContentSearchMatch(index: number) {
-  if (!editor || !contentSearchMatches.value.length)
+  if (!contentSearchMatches.value.length)
     return
 
   const normalizedIndex
     = (index + contentSearchMatches.value.length)
       % contentSearchMatches.value.length
   const match = contentSearchMatches.value[normalizedIndex]
-  const targetEditor = editor
+  const targetEditor = getSearchHitEditor(match)
+  if (!targetEditor)
+    return
+  // Совпадение в другом фрагменте стопки делает его активным; фокус
+  // остаётся в поле поиска, чтобы Enter продолжал навигацию.
+  if (match.contentId !== undefined && match.contentId !== activeFragmentId.value)
+    activateFragment(match.contentId, { scroll: false })
   const revision = ++contentSearchRevision
   contentSearchIndex.value = normalizedIndex
   updateSearchOverlay()
@@ -690,7 +802,7 @@ function selectContentSearchMatch(index: number) {
   contentSearchScrollFrame = requestAnimationFrame(() => {
     contentSearchScrollFrame = undefined
     if (
-      editor === targetEditor
+      getSearchHitEditor(match) === targetEditor
       && revision === contentSearchRevision
       && match.to <= targetEditor.state.doc.length
     ) {
@@ -785,6 +897,60 @@ function onFindMenu() {
 useEventListener(window, 'keydown', onContentSearchKeydown, { capture: true })
 
 watch(contentSearchQuery, () => refreshContentSearch())
+// Редакторы стопки смонтированы, удалены или изменены: пересчитываем
+// совпадения без перехода к первому.
+watch(stackRevision, () => {
+  // Без поиска и без запроса из списка подсветки нет: правка в стопке не
+  // должна пересканировать все фрагменты.
+  if (
+    isVerticalView.value
+    && (isContentSearchOpen.value || spaceSearchQuery.value)
+  ) {
+    refreshContentSearch(false)
+  }
+})
+// Фокус перешёл в другой фрагмент: поиск по текущему фрагменту переключается
+// на него, подсветка в прежнем снимается.
+watch(activeFragmentId, () => {
+  if (
+    isVerticalView.value
+    && isContentSearchOpen.value
+    && contentSearchScope.value === 'fragment'
+  ) {
+    contentSearchIndex.value = -1
+    refreshContentSearch(false)
+  }
+})
+watch(contentSearchScope, () => {
+  if (isVerticalView.value && isContentSearchOpen.value) {
+    contentSearchIndex.value = -1
+    refreshContentSearch(false)
+  }
+})
+// Порядок фрагментов изменился (перетаскивание, «Выше» / «Ниже»): совпадения
+// по всему сниппету идут в порядке фрагментов, текущее остаётся текущим.
+watch(
+  () => displayedSnippet.value?.contents.map(content => content.id).join(),
+  () => {
+    if (
+      !isVerticalView.value
+      || !isContentSearchOpen.value
+      || contentSearchScope.value !== 'snippet'
+    ) {
+      return
+    }
+    const current = contentSearchMatches.value[contentSearchIndex.value]
+    refreshContentSearch(false)
+    const index = contentSearchMatches.value.findIndex(
+      match =>
+        match.contentId === current?.contentId && match.from === current?.from,
+    )
+    if (index >= 0 && index !== contentSearchIndex.value) {
+      contentSearchIndex.value = index
+      updateSearchOverlay()
+    }
+  },
+)
 watch(spaceSearchQuery, () => {
   if (!isContentSearchOpen.value) {
     nextTick(() => {
@@ -872,8 +1038,87 @@ async function formatCurrent(
     return { status: 'failed', mutation }
   }
 }
+// Фрагмент стопки с фокусом ввода, если его можно править.
+function getFocusedStackFragment() {
+  const snippetId = state.snippetId
+  const contentId = focusedFragmentId.value
+  const view = getFragmentView(contentId)
+  const content = displayedSnippet.value?.contents.find(
+    item => item.id === contentId,
+  )
+  if (
+    !view
+    || !content
+    || contentId === undefined
+    || snippetId === undefined
+    || displayedSnippet.value?.id !== snippetId
+    || displayedSnippet.value.pendingCloudDownload
+    || !isEditorAreaReady.value
+  ) {
+    return
+  }
+  return { snippetId, contentId, view, content }
+}
+
+// Вертикальный режим: форматируется только фрагмент с фокусом ввода.
+// Результат вносится в его редактор как правка пользователя и сохраняется
+// через очередь фрагмента.
+async function formatFocusedFragment(): Promise<
+  NativeBridgeResult | undefined
+> {
+  const target = getFocusedStackFragment()
+  if (!target)
+    return
+  const { snippetId, contentId, view, content } = target
+  const lang
+    = getPendingContentUpdate(snippetId, contentId)?.language ?? content.language
+  const parser = getCodeFormatterParser(lang)
+  if (!parser)
+    return { status: 'unavailable' }
+  const vault = store.preferences.get<string>('storage.vaultPath') ?? ''
+  const value = view.state.doc.toString()
+  try {
+    const formatted = await ipc.invoke('prettier:format', {
+      text: value,
+      parser,
+    })
+    if (
+      getFragmentView(contentId) !== view
+      || view.state.doc.toString() !== value
+      || state.snippetId !== snippetId
+      || !isEditorAreaReady.value
+      || (store.preferences.get<string>('storage.vaultPath') ?? '') !== vault
+    ) {
+      return
+    }
+    if (typeof formatted !== 'string')
+      return { status: 'failed' }
+    if (formatted !== value) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: formatted },
+        selection: EditorSelection.create(
+          view.state.selection.ranges.map(range =>
+            EditorSelection.range(
+              Math.min(range.anchor, formatted.length),
+              Math.min(range.head, formatted.length),
+            ),
+          ),
+        ),
+        annotations: isolateHistory.of('full'),
+      })
+    }
+    await flushSnippetContent(snippetId, contentId)
+    return { status: 'done', persisted: true }
+  }
+  catch (err) {
+    console.error(err)
+    return { status: 'failed' }
+  }
+}
 async function format() {
-  const result = await formatCurrent()
+  const result = isVerticalView.value
+    ? await formatFocusedFragment()
+    : await formatCurrent()
   if (result?.status === 'failed')
     sonner({ type: 'error', message: i18n.t('messages:error.formatFailed') })
   return result
@@ -925,16 +1170,75 @@ onMounted(() => {
 })
 onBeforeUnmount(() => unregisterNativeEditor?.())
 
+function getActiveFragmentText() {
+  if (!isVerticalView.value)
+    return editor?.state.doc.toString()
+  const content = selectedSnippetContent.value
+  if (!content || state.snippetId === undefined)
+    return
+  return (
+    getPendingContentUpdate(state.snippetId, content.id)?.value ?? content.value
+  )
+}
+
 function onCopySnippetMenu() {
-  if (!isSelectedSnippetContentReady.value)
+  if (!isEditorAreaReady.value)
     return
 
-  const { copy } = useClipboard({ source: editor?.state.doc.toString() || '' })
+  const { copy } = useClipboard({ source: getActiveFragmentText() || '' })
   copy()
   useDonations().incrementCopy('code')
 }
 
+// Вертикальный режим: нормализуется фрагмент с фокусом ввода. Правка
+// вносится в его редактор (отменяемо) и сохраняется через очередь.
+function normalizeFocusedFragment() {
+  const target = getFocusedStackFragment()
+  if (!target)
+    return
+  const { snippetId, contentId, view } = target
+
+  if (view.state.selection.ranges.some(range => !range.empty)) {
+    view.dispatch(
+      view.state.changeByRange((range) => {
+        const value = normalizeTerminalText(
+          view.state.sliceDoc(range.from, range.to),
+        )
+        return {
+          changes: { from: range.from, to: range.to, insert: value },
+          range: EditorSelection.range(range.from, range.from + value.length),
+        }
+      }),
+      { annotations: isolateHistory.of('full') },
+    )
+  }
+  else {
+    const value = view.state.doc.toString()
+    const normalized = normalizeTerminalText(value)
+    if (normalized === value)
+      return
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: normalized },
+      selection: {
+        anchor: mapNormalizedCursorIndex(
+          value,
+          view.state.selection.main.head,
+          normalized,
+        ),
+      },
+      annotations: isolateHistory.of('full'),
+    })
+  }
+  flushSnippetContent(snippetId, contentId).catch(error =>
+    console.error(error),
+  )
+}
+
 function normalizeTerminalOutput() {
+  if (isVerticalView.value) {
+    normalizeFocusedFragment()
+    return
+  }
   if (!editor || !isSelectedSnippetContentReady.value)
     return
 
@@ -991,7 +1295,37 @@ onBeforeUnmount(() => {
   ipc.removeListeners('main-menu:find')
 })
 
+function updateStackSearchOverlay() {
+  const current = contentSearchMatches.value[contentSearchIndex.value]
+  for (const { id, view } of getFragmentViews()) {
+    const length = view.state.doc.length
+    let matches: ContentSearchMatch[]
+    let currentIndex = -1
+    if (isContentSearchOpen.value) {
+      // Фрагменты вне области поиска очищаются от подсветки.
+      matches = contentSearchMatches.value.filter(
+        match => match.contentId === id && match.to <= length,
+      )
+      if (current?.contentId === id)
+        currentIndex = matches.indexOf(current)
+    }
+    else {
+      matches = getContentSearchMatches(
+        view.state.doc.toString(),
+        spaceSearchQuery.value,
+      )
+    }
+    view.dispatch({
+      effects: setContentSearchMatches.of({ matches, currentIndex }),
+    })
+  }
+}
+
 function updateSearchOverlay() {
+  if (isVerticalView.value) {
+    updateStackSearchOverlay()
+    return
+  }
   if (!editor)
     return
   const query = isContentSearchOpen.value
@@ -1032,12 +1366,12 @@ onMounted(() => {
     />
     <EditorHeader
       v-if="isShowHeader"
-      :inert="!isSelectedSnippetContentReady"
+      :inert="!isEditorAreaReady"
       @focus-editor="focusEditor"
     />
     <div
       v-show="isShowEditor"
-      :inert="!isSelectedSnippetContentReady"
+      :inert="!isEditorAreaReady"
       class="flex min-h-0 flex-1 flex-col overflow-auto"
     >
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1045,17 +1379,24 @@ onMounted(() => {
           v-if="isContentSearchOpen"
           ref="contentSearchPanelRef"
           v-model="contentSearchQuery"
+          :scope="isVerticalView ? contentSearchScope : undefined"
           :count="contentSearchMatches.length"
           :current-index="contentSearchIndex"
+          @update:scope="contentSearchScope = $event"
           @close="closeContentSearch"
           @next="selectContentSearchMatch(contentSearchIndex + 1)"
           @previous="selectContentSearchMatch(contentSearchIndex - 1)"
         />
         <div
+          v-show="!isVerticalView"
           id="editor"
           ref="editorMountRef"
           data-editor-mount
           class="min-h-0 flex-1"
+        />
+        <EditorStack
+          v-if="isVerticalView"
+          :key="displayedSnippet?.id"
         />
       </div>
       <template v-if="isShowCodePreview">
@@ -1072,7 +1413,7 @@ onMounted(() => {
       </template>
     </div>
     <EditorFooter
-      v-if="isShowEditor"
+      v-if="isShowEditor && !isVerticalView"
       :inert="!isSelectedSnippetContentReady"
     />
     <EditorCodeImage v-if="isShowCodeImage" />
@@ -1104,35 +1445,37 @@ onMounted(() => {
 <style>
 #editor .cm-editor {
   height: 100%;
+}
+:is(#editor, [data-editor-stack-mount]) .cm-editor {
   background: var(--background);
   color: var(--foreground);
   font-size: var(--editor-font-size);
 }
-#editor .cm-scroller {
+:is(#editor, [data-editor-stack-mount]) .cm-scroller {
   overflow: auto;
   font-family: var(--editor-font-family);
   line-height: 1.5;
   scrollbar-color: var(--scrollbar) transparent;
 }
-#editor .cm-gutters {
+:is(#editor, [data-editor-stack-mount]) .cm-gutters {
   background: var(--background);
   color: var(--muted-foreground);
   border: none;
 }
-#editor .cm-lineNumbers .cm-gutterElement {
+:is(#editor, [data-editor-stack-mount]) .cm-lineNumbers .cm-gutterElement {
   min-width: calc(3ch + 8px);
 }
-#editor .cm-cursor {
+:is(#editor, [data-editor-stack-mount]) .cm-cursor {
   border-left: 2px solid var(--foreground);
 }
-#editor .cm-selectionBackground,
-#editor .cm-focused .cm-selectionBackground {
+:is(#editor, [data-editor-stack-mount]) .cm-selectionBackground,
+:is(#editor, [data-editor-stack-mount]) .cm-focused .cm-selectionBackground {
   background: var(--accent) !important;
 }
-#editor .cm-activeLine {
+:is(#editor, [data-editor-stack-mount]) .cm-activeLine {
   background: var(--muted);
 }
-#editor .cm-focused {
+:is(#editor, [data-editor-stack-mount]) .cm-focused {
   outline: none;
 }
 </style>

@@ -55,6 +55,7 @@ const APP_STORE_DEFAULTS: AppStore = {
       inspectorOpen: false,
       inspectorWidth: 340,
       tagsListHeight: LAYOUT_DEFAULTS.tags.height,
+      verticalFragments: false,
     },
   },
   http: {
@@ -717,6 +718,7 @@ function sanitizeAppStore(value: unknown): AppStore {
           )
           return raw < 100 ? LAYOUT_DEFAULTS.tags.height : raw
         })(),
+        verticalFragments: codeLayoutSource.verticalFragments === true,
         threePanel:
           readOptionalNumberArray(codeLayoutSource, 'threePanel')
           || readOptionalNumberArray(legacySizes, 'layout'),

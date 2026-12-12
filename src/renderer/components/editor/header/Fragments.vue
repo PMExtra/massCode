@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import * as Select from '@/components/ui/shadcn/select'
 import * as Tabs from '@/components/ui/shadcn/tabs'
-import { useApp, useSnippets } from '@/composables'
+import { useApp, useEditorStack, useSnippets } from '@/composables'
 import { i18n } from '@/electron'
 import { useEventListener } from '@vueuse/core'
-import { Plus } from 'lucide-vue-next'
+import { Plus, Rows3 } from 'lucide-vue-next'
 import Draggable from 'vuedraggable'
 
-const { state } = useApp()
+const { state, isVerticalFragmentsView, toggleVerticalFragmentsView }
+  = useApp()
 const {
   displayedSnippet,
   displayedSnippetContent,
@@ -16,6 +18,7 @@ const {
   reorderSnippetContents,
   addFragment,
 } = useSnippets()
+const { activateFragment, isStackView, topFragmentId } = useEditorStack()
 
 const viewport = ref<HTMLDivElement>()
 const draggingId = ref<number>()
@@ -42,6 +45,20 @@ function selectFragment(id: string | number) {
   if (index !== undefined && index >= 0)
     state.snippetContentIndex = index
 }
+
+// В вертикальном режиме dropdown показывает верхний видимый фрагмент.
+// Выбор пункта (и текущего тоже) прокручивает стопку к его началу.
+const stackFragmentValue = computed(() =>
+  String(topFragmentId.value ?? displayedSnippetContent.value?.id ?? ''),
+)
+
+const verticalViewTooltip = computed(() =>
+  i18n.t(
+    isVerticalFragmentsView.value
+      ? 'snippet.fragments.showAsTabs'
+      : 'snippet.fragments.showVertically',
+  ),
+)
 
 function onAdd() {
   if (canEdit.value)
@@ -155,73 +172,100 @@ function onDragEnd(event: { originalEvent?: MouseEvent }) {
 </script>
 
 <template>
-  <Tabs.Tabs
+  <div
     v-if="displayedSnippet"
-    :model-value="displayedSnippetContent?.id"
-    activation-mode="manual"
     class="border-border max-w-full min-w-0 border-b px-2 py-1"
   >
     <div class="flex w-full min-w-0 items-center gap-1">
-      <div
-        ref="viewport"
-        class="w-max min-w-0"
+      <Select.Select
+        v-if="isStackView"
+        :model-value="stackFragmentValue"
       >
-        <Tabs.TabsList
-          as-child
-          class="w-full min-w-0 justify-start"
+        <Select.SelectTrigger
+          variant="ghost"
+          class="max-w-60 min-w-0"
+          :aria-label="i18n.t('snippet.fragments.select')"
         >
-          <Draggable
-            :model-value="displayedSnippet.contents"
-            item-key="id"
-            direction="horizontal"
-            :disabled="!canEdit || displayedSnippet.contents.length < 2"
-            :move="preventLiveSort"
-            :force-fallback="true"
-            :fallback-on-body="true"
-            :fallback-tolerance="4"
-            ghost-class="fragment-placeholder"
-            fallback-class="fragment-drag-preview"
-            filter="input, textarea, [contenteditable]"
-            :prevent-on-filter="false"
-            @start="onDragStart"
-            @end="onDragEnd"
+          <Select.SelectValue />
+        </Select.SelectTrigger>
+        <Select.SelectContent>
+          <Select.SelectItem
+            v-for="content in displayedSnippet.contents"
+            :key="content.id"
+            :value="String(content.id)"
+            @select="activateFragment(content.id, { scroll: true })"
           >
-            <template #item="{ element: content, index }">
-              <div
-                :data-fragment-id="content.id"
-                class="fragment-item relative h-full w-max max-w-50 min-w-0"
-                :class="{
-                  'insert-before':
-                    insertion?.id === content.id && !insertion.after,
-                  'insert-after':
-                    insertion?.id === content.id && insertion.after,
-                }"
-                @pointerdown.capture="onPointerDown"
-              >
-                <!-- Include the preferred minimum in intrinsic sizing without preventing flex shrink. -->
-                <span
-                  aria-hidden="true"
-                  class="pointer-events-none block h-0 w-[calc(1ch+1rem+2px)]"
-                />
-                <Tabs.TabsTrigger
-                  :value="content.id"
-                  as="div"
-                  class="w-full min-w-0"
-                  @click="selectFragment(content.id)"
-                  @keydown.enter.space.prevent="selectFragment(content.id)"
+            <span class="max-w-60 truncate">{{ content.label }}</span>
+          </Select.SelectItem>
+        </Select.SelectContent>
+      </Select.Select>
+      <Tabs.Tabs
+        v-else
+        :model-value="displayedSnippetContent?.id"
+        activation-mode="manual"
+        class="contents"
+      >
+        <div
+          ref="viewport"
+          class="w-max min-w-0"
+        >
+          <Tabs.TabsList
+            as-child
+            class="w-full min-w-0 justify-start"
+          >
+            <Draggable
+              :model-value="displayedSnippet.contents"
+              item-key="id"
+              direction="horizontal"
+              :disabled="!canEdit || displayedSnippet.contents.length < 2"
+              :move="preventLiveSort"
+              :force-fallback="true"
+              :fallback-on-body="true"
+              :fallback-tolerance="4"
+              ghost-class="fragment-placeholder"
+              fallback-class="fragment-drag-preview"
+              filter="input, textarea, [contenteditable]"
+              :prevent-on-filter="false"
+              @start="onDragStart"
+              @end="onDragEnd"
+            >
+              <template #item="{ element: content, index }">
+                <div
+                  :data-fragment-id="content.id"
+                  class="fragment-item relative h-full w-max max-w-50 min-w-0"
+                  :class="{
+                    'insert-before':
+                      insertion?.id === content.id && !insertion.after,
+                    'insert-after':
+                      insertion?.id === content.id && insertion.after,
+                  }"
+                  @pointerdown.capture="onPointerDown"
                 >
-                  <EditorTab
-                    :id="content.id"
-                    :index="index"
-                    :name="content.label"
-                    class="flex h-full w-full items-center"
+                  <!-- Include the preferred minimum in intrinsic sizing without preventing flex shrink. -->
+                  <span
+                    aria-hidden="true"
+                    class="pointer-events-none block h-0 w-[calc(1ch+1rem+2px)]"
                   />
-                </Tabs.TabsTrigger>
-              </div>
-            </template>
-          </Draggable>
-        </Tabs.TabsList>
-      </div>
+                  <Tabs.TabsTrigger
+                    :value="content.id"
+                    as="div"
+                    class="w-full min-w-0"
+                    @click="selectFragment(content.id)"
+                    @keydown.enter.space.prevent="selectFragment(content.id)"
+                  >
+                    <EditorTab
+                      :id="content.id"
+                      :index="index"
+                      :name="content.label"
+                      class="flex h-full w-full items-center"
+                    />
+                  </Tabs.TabsTrigger>
+                </div>
+              </template>
+            </Draggable>
+          </Tabs.TabsList>
+        </div>
+      </Tabs.Tabs>
       <UiActionButton
         class="size-7 shrink-0"
         :disabled="!canEdit"
@@ -232,8 +276,18 @@ function onDragEnd(event: { originalEvent?: MouseEvent }) {
       >
         <Plus class="size-4" />
       </UiActionButton>
+      <UiActionButton
+        v-if="displayedSnippet.contents.length > 1"
+        class="ml-auto size-7 shrink-0"
+        :class="isVerticalFragmentsView && 'bg-accent text-accent-foreground'"
+        :tooltip="verticalViewTooltip"
+        :aria-label="verticalViewTooltip"
+        @click="toggleVerticalFragmentsView"
+      >
+        <Rows3 class="size-4" />
+      </UiActionButton>
     </div>
-  </Tabs.Tabs>
+  </div>
 </template>
 
 <style scoped>
