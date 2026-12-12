@@ -127,12 +127,12 @@ export function parseSaveRecoveryDraft(
     const data = value.data as Partial<Record<string, unknown>> | undefined
     // Черновик частичный: присутствующие поля должны быть валидны, и хотя бы
     // одно поле обязано быть.
-    const { label, language, value } = data ?? {}
+    const { label, language, value: text } = data ?? {}
     if (
       (label !== undefined && typeof label !== 'string')
       || (language !== undefined && typeof language !== 'string')
-      || (value !== undefined && typeof value !== 'string' && value !== null)
-      || (label === undefined && language === undefined && value === undefined)
+      || (text !== undefined && typeof text !== 'string' && text !== null)
+      || (label === undefined && language === undefined && text === undefined)
     ) {
       return null
     }
@@ -141,7 +141,7 @@ export function parseSaveRecoveryDraft(
       data: {
         ...(label !== undefined && { label }),
         ...(language !== undefined && { language }),
-        ...(value !== undefined && { value }),
+        ...(text !== undefined && { value: text }),
       },
     }
   }

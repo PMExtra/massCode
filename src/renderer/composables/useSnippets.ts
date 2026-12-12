@@ -402,10 +402,18 @@ async function getSnippets(query?: SnippetsQuery) {
   }
 }
 
+// Язык, с которым создаются новые фрагменты в папке.
+function getFolderDefaultLanguage(folderId: number | null) {
+  return (
+    getFolderByIdFromTree(folders.value, folderId)?.defaultLanguage
+    || 'plain_text'
+  )
+}
+
 async function createSnippet(payload?: CreateSnippetPayload) {
   try {
     const targetFolderId = state.folderId || null
-    const folder = getFolderByIdFromTree(folders.value, targetFolderId)
+    const language = getFolderDefaultLanguage(targetFolderId)
     const existingNames = await getSnippetNamesForCreate(targetFolderId)
     const requestedName = payload?.name?.trim()
     const hasRequestedName = existingNames.some(
@@ -428,7 +436,7 @@ async function createSnippet(payload?: CreateSnippetPayload) {
     await api.snippets.postSnippetsByIdContents(String(data.id), {
       label: `${i18n.t('common.fragment')} 1`,
       value: '',
-      language: folder?.defaultLanguage || 'plain_text',
+      language,
     })
 
     useDonations().incrementCreated('code')
@@ -498,8 +506,7 @@ async function duplicateSnippet(snippetId: number) {
 
 async function createSnippetContent(snippetId: number) {
   const lastContentIndex = selectedSnippet.value?.contents.length || 0
-  const folder = getFolderByIdFromTree(
-    folders.value,
+  const language = getFolderDefaultLanguage(
     selectedSnippet.value?.folder?.id || null,
   )
 
@@ -507,7 +514,7 @@ async function createSnippetContent(snippetId: number) {
     await api.snippets.postSnippetsByIdContents(String(snippetId), {
       label: `${i18n.t('common.fragment')} ${lastContentIndex + 1}`,
       value: '',
-      language: folder?.defaultLanguage || 'plain_text',
+      language,
     })
 
     // Состав списка не меняется — достаточно обновить выбранную запись.
@@ -1064,6 +1071,7 @@ export function useSnippets() {
     createSnippetContent,
     deleteSnippet,
     deleteSnippetContent,
+    getFolderDefaultLanguage,
     deleteSnippets,
     deleteSelectedSnippets,
     deleteTagFromSnippet,
