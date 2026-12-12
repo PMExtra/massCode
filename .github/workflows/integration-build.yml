@@ -1,0 +1,116 @@
+name: Integration Build
+
+on:
+  push:
+    branches:
+      - 'integration/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Новый push в ту же ветку отменяет предыдущую сборку.
+concurrency:
+  group: integration-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck & tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck main process
+        run: pnpm exec tsc -p tsconfig.main.json --noEmit
+
+      - name: Run tests
+        run: pnpm exec vitest run src/main src/renderer
+
+  build:
+    name: Build for ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    strategy:
+      # Сборки платформ независимы: падение одной не отменяет остальные.
+      fail-fast: false
+      matrix:
+        include:
+          # Без подписи и нотаризации: секреты release-окружения здесь
+          # недоступны.
+          - os: macos-15
+            platform: mac
+            builder_args: --mac --x64 --arm64 -c.mac.notarize=false -c.mac.identity=null
+          # windows-2022 закреплён по той же причине, что и в release.yml.
+          - os: windows-2022
+            platform: win
+            builder_args: --win --x64
+          - os: ubuntu-latest
+            platform: linux
+            builder_args: --linux --x64
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+          cache: pnpm
+
+      # node-gyp внутри electron-builder требует Python с distutils (< 3.12)
+      # для кросс-архитектурной пересборки нативных модулей.
+      - name: Setup Python for node-gyp (macOS)
+        if: matrix.platform == 'mac'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Rebuild native dependencies
+        run: pnpm run rebuild
+
+      - name: Build renderer and main
+        run: pnpm exec vite build && pnpm run build:main
+
+      # --publish never: сборка ветки ничего не публикует в релизы.
+      - name: Package application
+        run: pnpm exec electron-builder ${{ matrix.builder_args }} --publish never
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: masscode-${{ matrix.platform }}-${{ github.sha }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.snap
+          if-no-files-found: error
+          retention-days: 14
