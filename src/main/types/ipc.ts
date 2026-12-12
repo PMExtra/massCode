@@ -67,6 +67,7 @@ type SystemAction =
   | 'show-note-in-file-manager'
   | 'show-snippet-in-file-manager'
   | 'deep-link'
+  | 'deep-link-ready'
   | 'install-update'
   | 'check-for-updates'
   | 'runtime-info'

@@ -144,6 +144,7 @@ export async function openSnippetDeepLink(
   snippetId: number,
   legacyFolderId?: number,
   history = false,
+  contentId?: number,
 ): Promise<void> {
   clearCodeNavigationState()
   pendingCodeNavigation.value = true
@@ -176,6 +177,14 @@ export async function openSnippetDeepLink(
     if (history)
       await ensureCodeRoute()
     selectSnippet(snippetId)
+
+    const contentIndex
+      = contentId === undefined
+        ? -1
+        : snippet.contents.findIndex(content => content.id === contentId)
+    if (contentIndex > 0)
+      state.snippetContentIndex = contentIndex
+
     isCodeSpaceInitialized.value = true
   }
   catch (error) {
@@ -566,12 +575,15 @@ export async function handleDeepLink(url: string): Promise<void> {
   const noteId = parsed.searchParams.get('noteId')
   const httpRequestId = parsed.searchParams.get('httpRequestId')
   const legacyFolderId = parsed.searchParams.get('folderId')
+  const contentId = parsed.searchParams.get('contentId')
 
   if (snippetId) {
     await recordNavigation(async () => {
       await openSnippetDeepLink(
         Number(snippetId),
         legacyFolderId ? Number(legacyFolderId) : undefined,
+        false,
+        contentId ? Number(contentId) : undefined,
       )
     })
     return

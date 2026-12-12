@@ -30,6 +30,13 @@ const snippetContentsOrder = t.Object({
   contentIds: t.Array(t.Number({ minimum: 1, multipleOf: 1 })),
 })
 
+// contentId и contentIndex (с нуля) взаимоисключающие; без них
+// открывается первый фрагмент.
+const snippetsOpenQuery = t.Object({
+  contentId: t.Optional(t.Number({ minimum: 1, multipleOf: 1 })),
+  contentIndex: t.Optional(t.Number({ minimum: 0, multipleOf: 1 })),
+})
+
 const snippetItemBase = {
   id: t.Number(),
   name: t.String(),
@@ -94,6 +101,7 @@ export const snippetsDTO = new Elysia().model({
   snippetsAdd,
   snippetsUpdate,
   snippetsCountsResponse,
+  snippetsOpenQuery,
   snippetsQuery: t.Object({
     ...commonQuery.properties,
     searchNameOnly: t.Optional(t.Number({ minimum: 0, maximum: 1 })),

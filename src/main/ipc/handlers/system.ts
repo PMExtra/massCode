@@ -16,6 +16,7 @@ import {
   refreshCryptoRatesForced,
   refreshFiatRatesForced,
 } from '../../currencyRates'
+import { markDeepLinkRendererReady } from '../../deepLinks'
 import { refreshDockBadge, scheduleDockBadgeRefresh } from '../../dockBadge'
 import { moveSecretsToVault } from '../../http/secrets'
 import i18n from '../../i18n'
@@ -280,6 +281,10 @@ export function registerSystemHandlers() {
       app.relaunch()
       app.quit()
     })
+  })
+
+  ipcMain.handle('system:deep-link-ready', (event) => {
+    markDeepLinkRendererReady(event.sender)
   })
 
   ipcMain.handle('system:open-external', (_, url: string) => {
