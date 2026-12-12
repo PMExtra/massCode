@@ -14,6 +14,11 @@ concurrency:
   group: integration-build-${{ github.ref }}
   cancel-in-progress: true
 
+# Суффикс сборки (semver build metadata): попадает в версию приложения,
+# имена файлов и тег pre-release.
+env:
+  BUILD_SUFFIX: build.${{ github.run_number }}
+
 jobs:
   check:
     name: Typecheck & tests
@@ -95,6 +100,15 @@ jobs:
       - name: Rebuild native dependencies
         run: pnpm run rebuild
 
+      # Версия вида 6.4.0+build.12: build metadata по semver не участвует в
+      # сравнении, поэтому автообновление считает сборку равной upstream 6.4.0,
+      # а не более старой (как было бы с pre-release суффиксом `-build.12`).
+      # Правится до сборки: версия из package.json вшивается и в renderer, и в
+      # main, и в имена файлов electron-builder.
+      - name: Set build version
+        shell: bash
+        run: npm pkg set version="$(node -p "require('./package.json').version")+$BUILD_SUFFIX"
+
       - name: Build renderer and main
         run: pnpm exec vite build && pnpm run build:main
 
@@ -102,15 +116,115 @@ jobs:
       - name: Package application
         run: pnpm exec electron-builder ${{ matrix.builder_args }} --publish never
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+      # archive: false загружает файл как есть (без zip-обёртки), по одному
+      # файлу на артефакт; именем артефакта становится имя файла.
+      - name: Upload dmg (x64)
+        if: matrix.platform == 'mac'
+        uses: actions/upload-artifact@v7
         with:
-          name: masscode-${{ matrix.platform }}-${{ github.sha }}
           path: |
             dist/*.dmg
-            dist/*.zip
-            dist/*.exe
-            dist/*.AppImage
-            dist/*.snap
+            !dist/*-arm64.dmg
+          archive: false
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload dmg (arm64)
+        if: matrix.platform == 'mac'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-arm64.dmg
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload zip (x64)
+        if: matrix.platform == 'mac'
+        uses: actions/upload-artifact@v7
+        with:
+          path: |
+            dist/*-mac.zip
+            !dist/*-arm64-mac.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload zip (arm64)
+        if: matrix.platform == 'mac'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-arm64-mac.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload installer
+        if: matrix.platform == 'win'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-x64.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload portable
+        if: matrix.platform == 'win'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-x64-portable.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload AppImage
+        if: matrix.platform == 'linux'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.AppImage
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Create pre-release
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # skip-decompress: артефакты загружены без архивации, а .zip для macOS
+      # должен попасть в релиз как есть, не распакованным.
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+          skip-decompress: true
+
+      # Тег создаётся через GITHUB_TOKEN, поэтому release.yml (push тегов v*)
+      # от него не запускается.
+      - name: Create pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l artifacts
+          version="$(node -p "require('./package.json').version")"
+          tag="v$version+$BUILD_SUFFIX"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          # Повторный запуск того же run: релиз уже есть, обновляем файлы.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$tag" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
+            exit 0
+          fi
+
+          gh release create "$tag" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$tag" \
+            --prerelease \
+            --notes "Automated build of $GITHUB_REF_NAME at $GITHUB_SHA ([run #$GITHUB_RUN_NUMBER]($run_url)). Unsigned, not notarized."
