@@ -77,6 +77,25 @@ describe('snippet content persistence', () => {
     expect(context.isContentUpdateBusy(1, 11)).toBe(false)
   })
 
+  it('exposes an in-flight draft until the save is confirmed', async () => {
+    const context = await setup()
+    let finish!: () => void
+    context.updateSnippetContent.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    context.addToUpdateContentQueue(1, 11, content('in flight'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(context.getPendingContentUpdate(1, 11)).toEqual(
+      content('in flight'),
+    )
+    finish()
+    await context.flushSnippetContent(1, 11)
+    expect(context.getPendingContentUpdate(1, 11)).toBeUndefined()
+  })
+
   it('rejects an unsuccessful flush and keeps the latest draft for explicit retry', async () => {
     const context = await setup()
     context.updateSnippetContent.mockRejectedValueOnce(

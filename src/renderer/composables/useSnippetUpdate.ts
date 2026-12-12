@@ -35,6 +35,9 @@ const contentUpdateTimers = ref<Map<string, ReturnType<typeof setTimeout>>>(
 )
 const inFlightContentKeys = ref<Set<string>>(new Set())
 const inFlightContentUpdates = new Map<string, Promise<void>>()
+// Payload сохранения, которое уже ушло в API, но ещё не подтверждено:
+// GET выбранного сниппета может обогнать PATCH и вернуть прежний текст.
+const inFlightContentData = new Map<string, SnippetContentsAdd>()
 const retryAttemptsByKey = ref<Map<string, number>>(new Map())
 
 function nextRetryDelay(key: string): number {
@@ -106,6 +109,7 @@ function flushContentUpdate(key: string): Promise<void> {
 
   updateContentQueue.value.delete(key)
   inFlightContentKeys.value.add(key)
+  inFlightContentData.set(key, update.data)
 
   const saving = (async () => {
     let failed = false
@@ -130,6 +134,7 @@ function flushContentUpdate(key: string): Promise<void> {
     finally {
       inFlightContentKeys.value.delete(key)
       inFlightContentUpdates.delete(key)
+      inFlightContentData.delete(key)
       const queued = updateContentQueue.value.get(key)
       if (queued && (!failed || shouldRetry || queued !== update)) {
         scheduleContentUpdate(
@@ -202,9 +207,13 @@ function addToUpdateContentQueue(
   scheduleContentUpdate(key)
 }
 
+// Несохранённый (в очереди) или ещё не подтверждённый (в полёте) текст:
+// он новее любого ответа GET, полученного до завершения сохранения.
 function getPendingContentUpdate(snippetId: number, contentId: number) {
   const key = getContentUpdateKey(snippetId, contentId)
-  return updateContentQueue.value.get(key)?.data
+  return (
+    updateContentQueue.value.get(key)?.data ?? inFlightContentData.get(key)
+  )
 }
 
 function isContentUpdateBusy(snippetId: number, contentId: number) {
