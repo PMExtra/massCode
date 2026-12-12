@@ -7,7 +7,7 @@ import {
   type LayoutMode,
 } from './layoutModes'
 
-const isSponsored = ref(Boolean(store.app.get('license.key')))
+const isSponsored = ref(true) // fork-only: do not upstream
 
 const stateSnapshots = reactive<Record<StateAction, SavedState>>({
   beforeSearch: {},
