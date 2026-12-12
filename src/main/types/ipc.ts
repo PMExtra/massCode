@@ -342,7 +342,8 @@ export type SaveRecoveryDraft =
     kind: 'snippet-content'
     snippetId: number
     contentId: number
-    data: { label: string, language: string, value: string | null }
+    // Частичный набор полей: в очереди сохранения лежат только изменённые.
+    data: { label?: string, language?: string, value?: string | null }
   }
   | { kind: 'note-content', noteId: number, content: string }
 

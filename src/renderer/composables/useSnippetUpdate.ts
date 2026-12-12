@@ -1,5 +1,5 @@
 import type {
-  SnippetContentsAdd,
+  SnippetContentsUpdate,
   SnippetsUpdate,
 } from '../services/api/generated'
 import type { SaveRecoveryDraft } from '~/main/types/ipc'
@@ -13,10 +13,12 @@ interface UpdateQueueItem {
   data: SnippetsUpdate
 }
 
+// Только изменённые поля фрагмента: PATCH частичный, поэтому смена языка
+// или имени не перетирает несохранённый текст (и наоборот).
 interface UpdateContentQueueItem {
   snippetId: number
   contentId: number
-  data: SnippetContentsAdd
+  data: SnippetContentsUpdate
 }
 
 const UPDATE_DEBOUNCE_TIME = 500
@@ -157,12 +159,17 @@ function flushContentUpdate(key: string): Promise<void> {
       shouldRetry = isRetriableSaveError(error)
       // Даже постоянная ошибка оставляет несохранённый текст доступным
       // для явного retry; автоматический backoff — только для временных.
-      if (!updateContentQueue.value.has(key))
-        updateContentQueue.value.set(key, update)
+      // Более свежие поля приоритетнее, но поля неудачного запроса, которых
+      // нет в новом вводе, не должны потеряться.
+      const queued = updateContentQueue.value.get(key)
+      const merged = queued
+        ? { ...queued, data: { ...update.data, ...queued.data } }
+        : update
+      updateContentQueue.value.set(key, merged)
       // Окончательный отказ сам не повторится: последний черновик ключа
       // откладывается в recovery-область, чтобы пережить перезапуск.
       if (!shouldRetry)
-        void stageDraft(toRecoveryDraft(updateContentQueue.value.get(key)!))
+        void stageDraft(toRecoveryDraft(merged))
       throw error
     }
     finally {
@@ -254,9 +261,15 @@ async function flushAllUpdates() {
 // Черновики контента, ещё не записанные на диск (в очереди или в полёте):
 // после неудачного или прерванного таймаутом сброса перед выходом.
 function getUnsavedContentDrafts(): SaveRecoveryDraft[] {
+  // Очередь хранит только изменённые поля: поля летящего PATCH, которых нет
+  // в более свежем вводе, тоже ещё не сохранены.
   const items = new Map(inFlightContentItems)
-  for (const [key, item] of updateContentQueue.value)
-    items.set(key, item)
+  for (const [key, item] of updateContentQueue.value) {
+    items.set(key, {
+      ...item,
+      data: { ...items.get(key)?.data, ...item.data },
+    })
+  }
   return [...items.values()].map(toRecoveryDraft)
 }
 
@@ -290,11 +303,15 @@ function addToUpdateQueue(snippetId: number, data: SnippetsUpdate) {
 function addToUpdateContentQueue(
   snippetId: number,
   contentId: number,
-  data: SnippetContentsAdd,
+  data: SnippetContentsUpdate,
 ) {
   markUserEdit()
   const key = getContentUpdateKey(snippetId, contentId)
-  updateContentQueue.value.set(key, { snippetId, contentId, data })
+  updateContentQueue.value.set(key, {
+    snippetId,
+    contentId,
+    data: { ...updateContentQueue.value.get(key)?.data, ...data },
+  })
   retryAttemptsByKey.value.delete(key)
 
   if (inFlightContentKeys.value.has(key)) {
@@ -308,9 +325,10 @@ function addToUpdateContentQueue(
 // он новее любого ответа GET, полученного до завершения сохранения.
 function getPendingContentUpdate(snippetId: number, contentId: number) {
   const key = getContentUpdateKey(snippetId, contentId)
-  return (
-    updateContentQueue.value.get(key)?.data ?? inFlightContentItems.get(key)?.data
-  )
+  const queued = updateContentQueue.value.get(key)?.data
+  const inFlight = inFlightContentItems.get(key)?.data
+  // Поля частичные: более свежий ввод из очереди поверх летящего PATCH.
+  return queued || inFlight ? { ...inFlight, ...queued } : undefined
 }
 
 function isContentUpdateBusy(snippetId: number, contentId: number) {

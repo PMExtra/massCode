@@ -487,7 +487,7 @@ async function applyDisplayedContent() {
   let nextValue = content?.value ?? ''
   if (snippetId && contentId) {
     const pendingUpdate = getPendingContentUpdate(snippetId, contentId)
-    if (pendingUpdate)
+    if (pendingUpdate?.value !== undefined)
       nextValue = pendingUpdate.value ?? ''
     if (
       isSameContent
@@ -543,12 +543,15 @@ function saveEditorContent() {
     return
   }
   const value = editor.state.doc.toString()
-  if (content.value !== value) {
-    addToUpdateContentQueue(selectedSnippet.value.id, content.id, {
-      label: content.label,
-      value,
-      language: content.language,
-    })
+  // Возврат текста к значению записи тоже сохраняем, если в очереди или в
+  // полёте есть промежуточный value: иначе он перезапишет вернувшийся текст.
+  if (
+    content.value !== value
+    || isContentUpdateBusy(selectedSnippet.value.id, content.id)
+  ) {
+    // Только value: label/language из записи могли устареть относительно
+    // ожидающих в очереди переименования или смены языка.
+    addToUpdateContentQueue(selectedSnippet.value.id, content.id, { value })
   }
 }
 function onImageDrop(event: DragEvent) {

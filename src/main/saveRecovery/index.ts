@@ -45,13 +45,15 @@ function findRecord(draft: SaveRecoveryDraft): RecordState | null {
     const content = snippet?.contents.find(item => item.id === draft.contentId)
     if (!snippet || !content)
       return null
+    const { label, language, value } = draft.data
     return {
       name: snippet.name,
       updatedAt: snippet.updatedAt,
+      // Сравниваются только поля, которые есть в частичном черновике.
       matches:
-        content.label === draft.data.label
-        && content.language === draft.data.language
-        && content.value === draft.data.value,
+        (label === undefined || content.label === label)
+        && (language === undefined || content.language === language)
+        && (value === undefined || content.value === value),
     }
   }
   catch (error) {

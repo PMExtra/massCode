@@ -18,8 +18,7 @@ const props = defineProps<Props>()
 
 const { selectedSnippet, selectedSnippetRecordStatus, deleteSnippetContent }
   = useSnippets()
-const { addToUpdateContentQueue, getPendingContentUpdate, isContentUpdateBusy }
-  = useSnippetUpdate()
+const { addToUpdateContentQueue, isContentUpdateBusy } = useSnippetUpdate()
 const { confirm } = useDialog()
 const { highlightedSnippetIds, highlightedFolderIds, state } = useApp()
 
@@ -50,29 +49,17 @@ const name = computed({
       content => content.id === props.id,
     )
 
-    // value === undefined: тело фрагмента ещё не загружено, переименование
-    // отправило бы пустой контент.
-    const snippet = selectedSnippet.value
     if (
       selectedSnippetRecordStatus.value !== 'ready'
-      || !snippet
-      || snippet.id !== state.snippetId
+      || selectedSnippet.value?.id !== state.snippetId
       || !content
-      || content.value === undefined
     ) {
       return
     }
 
     pendingName.value = v
-    // Текст и язык берутся из несохранённого или ещё не подтверждённого
-    // черновика: запись обновляется только после ответа PATCH, и
-    // переименование иначе перезаписало бы свежий ввод старым текстом.
-    const draft = getPendingContentUpdate(snippet.id, content.id)
-    addToUpdateContentQueue(snippet.id, content.id, {
-      label: v,
-      language: draft?.language ?? content.language,
-      value: draft?.value ?? content.value,
-    })
+    // Только label: value из записи перетёр бы несохранённый текст в очереди.
+    addToUpdateContentQueue(selectedSnippet.value.id, content.id, { label: v })
   },
 })
 

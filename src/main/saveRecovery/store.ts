@@ -125,16 +125,24 @@ export function parseSaveRecoveryDraft(
   }
   if (target?.kind === 'snippet-content') {
     const data = value.data as Partial<Record<string, unknown>> | undefined
+    // Черновик частичный: присутствующие поля должны быть валидны, и хотя бы
+    // одно поле обязано быть.
+    const { label, language, value } = data ?? {}
     if (
-      typeof data?.label !== 'string'
-      || typeof data.language !== 'string'
-      || (typeof data.value !== 'string' && data.value !== null)
+      (label !== undefined && typeof label !== 'string')
+      || (language !== undefined && typeof language !== 'string')
+      || (value !== undefined && typeof value !== 'string' && value !== null)
+      || (label === undefined && language === undefined && value === undefined)
     ) {
       return null
     }
     return {
       ...target,
-      data: { label: data.label, language: data.language, value: data.value },
+      data: {
+        ...(label !== undefined && { label }),
+        ...(language !== undefined && { language }),
+        ...(value !== undefined && { value }),
+      },
     }
   }
   return null

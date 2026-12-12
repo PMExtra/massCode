@@ -144,8 +144,15 @@ describe('save recovery store', () => {
       parseSaveRecoveryDraft({ ...noteDraft, noteId: '../../etc' }),
     ).toBeNull()
     expect(parseSaveRecoveryDraft({ ...noteDraft, content: 1 })).toBeNull()
+    // Черновик частичный: достаточно одного валидного поля.
     expect(
       parseSaveRecoveryDraft({ ...snippetDraft('v'), data: { label: 'x' } }),
+    ).toEqual({ ...snippetDraft('v'), data: { label: 'x' } })
+    expect(
+      parseSaveRecoveryDraft({ ...snippetDraft('v'), data: {} }),
+    ).toBeNull()
+    expect(
+      parseSaveRecoveryDraft({ ...snippetDraft('v'), data: { value: 1 } }),
     ).toBeNull()
     expect(parseSaveRecoveryTarget({ kind: 'note-content', noteId: 0 })).toBeNull()
     expect(parseSaveRecoveryTarget({ kind: 'other', noteId: 1 })).toBeNull()
