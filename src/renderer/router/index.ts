@@ -4,6 +4,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 export const RouterName = {
   main: 'main',
   preferences: 'preferences',
+  preferencesGeneral: 'preferences/general',
   preferencesStorage: 'preferences/storage',
   preferencesLanguage: 'preferences/language',
   preferencesAppearance: 'preferences/appearance',
@@ -63,9 +64,14 @@ const routes = [
     component: () => import('@/views/Preferences.vue'),
     redirect: () => {
       const saved = sessionStorage.getItem('preferences:lastRoute')
-      return { name: saved || RouterName.preferencesStorage }
+      return { name: saved || RouterName.preferencesGeneral }
     },
     children: [
+      {
+        path: 'general',
+        name: RouterName.preferencesGeneral,
+        component: () => import('@/components/preferences/General.vue'),
+      },
       {
         path: 'storage',
         name: RouterName.preferencesStorage,

@@ -4,6 +4,8 @@ import { Switch } from '@/components/ui/shadcn/switch'
 import { useDialog } from '@/composables/useDialog'
 import { useSonner } from '@/composables/useSonner'
 import { i18n, ipc, store } from '@/electron'
+import { router, RouterName } from '@/router'
+import { useLoginItem } from './useLoginItem'
 
 interface ApiTokenGenerateResult {
   token: string
@@ -25,6 +27,12 @@ const { sonner } = useSonner()
 const { confirm } = useDialog()
 const hasToken = computed(() => !!(tokenPreview.value || generatedToken.value))
 const isGeneratingToken = ref(false)
+const { status: loginItemStatus } = useLoginItem()
+const showLoginHint = computed(
+  () =>
+    loginItemStatus.value?.supported === true
+    && loginItemStatus.value.state !== 'enabled',
+)
 
 watch(apiPort, (value) => {
   const port = Number(value)
@@ -128,6 +136,22 @@ async function copyGeneratedToken() {
         </template>
       </UiMenuFormItem>
     </UiMenuFormSection>
+
+    <UiAlert
+      v-if="showLoginHint"
+      variant="info"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <span>{{ i18n.t("preferences:api.loginHint.text") }}</span>
+        <Button
+          variant="link"
+          class="h-auto p-0"
+          @click="router.push({ name: RouterName.preferencesGeneral })"
+        >
+          {{ i18n.t("preferences:api.loginHint.action") }}
+        </Button>
+      </div>
+    </UiAlert>
 
     <UiMenuFormSection :label="i18n.t('preferences:api.integrations.label')">
       <UiMenuFormItem

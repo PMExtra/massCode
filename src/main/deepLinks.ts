@@ -3,26 +3,27 @@ import process from 'node:process'
 import { app } from 'electron'
 
 let getWindow: () => BrowserWindow | undefined = () => undefined
+let showWindow: () => void = () => {}
 let readyContents: WebContents | null = null
 const pendingUrls: string[] = []
 
-export function configureDeepLinks(window: () => BrowserWindow | undefined) {
+// show показывает главное окно и при необходимости создаёт его (скрытый
+// запуск, окно закрыто в трей).
+export function configureDeepLinks(
+  window: () => BrowserWindow | undefined,
+  show: () => void,
+) {
   getWindow = window
+  showWindow = show
 }
 
-export function showMainWindow(): void {
+function showMainWindow(): void {
+  showWindow()
+
   const window = getWindow()
-  if (!window || window.isDestroyed())
-    return
-
-  if (window.isMinimized())
-    window.restore()
-  window.show()
-  window.focus()
-
   // Запрос из другого приложения (launcher, HTTP API) не выводит massCode
   // на передний план macOS без явной активации приложения.
-  if (process.platform === 'darwin')
+  if (process.platform === 'darwin' && window && !window.isDestroyed())
     app.focus({ steal: true })
 }
 

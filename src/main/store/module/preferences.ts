@@ -1,5 +1,6 @@
 import type {
   EditorSettings,
+  GeneralSettings,
   HttpSettings,
   MarkdownSettings,
   MathSettings,
@@ -23,6 +24,7 @@ import { httpTransportSchema } from '../../../shared/httpTransport'
 import { EDITOR_DEFAULTS, NOTES_EDITOR_DEFAULTS } from '../constants'
 import {
   asRecord,
+  readBoolean,
   readEnum,
   readNullableString,
   readNumber,
@@ -48,6 +50,11 @@ const HTTP_DEFAULTS: HttpSettings = {
   skipCertificateVerification: false,
 }
 
+const GENERAL_DEFAULTS: GeneralSettings = {
+  startHiddenAtLogin: false,
+  closeToTray: false,
+}
+
 const TASKS_DEFAULTS: TasksSettings = {
   autoCleanupCompleted: 'never',
 }
@@ -60,6 +67,7 @@ const API_INTEGRATIONS_DEFAULTS: PreferencesStore['api']['integrations'] = {
 
 const PREFERENCES_DEFAULTS: PreferencesStore = {
   aiPromptHistoryLimit: AI_PROMPT_HISTORY_DEFAULT_LIMIT,
+  general: GENERAL_DEFAULTS,
   appearance: {
     theme: 'auto',
     lightTheme: 'light',
@@ -282,6 +290,23 @@ function sanitizeHttpSettings(value: unknown): HttpSettings {
   }
 }
 
+function sanitizeGeneralSettings(value: unknown): GeneralSettings {
+  const source = asRecord(value)
+
+  return {
+    startHiddenAtLogin: readBoolean(
+      source,
+      'startHiddenAtLogin',
+      GENERAL_DEFAULTS.startHiddenAtLogin,
+    ),
+    closeToTray: readBoolean(
+      source,
+      'closeToTray',
+      GENERAL_DEFAULTS.closeToTray,
+    ),
+  }
+}
+
 function sanitizeTasksSettings(value: unknown): TasksSettings {
   const source = asRecord(value)
 
@@ -324,6 +349,7 @@ function sanitizePreferences(value: unknown): PreferencesStore {
     )
       ? (source.aiPromptHistoryLimit as number)
       : AI_PROMPT_HISTORY_DEFAULT_LIMIT,
+    general: sanitizeGeneralSettings(source.general),
     appearance: {
       theme: readString(
         appearanceSource,

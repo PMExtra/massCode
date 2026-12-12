@@ -23,6 +23,11 @@ import i18n from '../../i18n'
 import { activateLicense } from '../../license'
 import { requestLifecycleAction } from '../../lifecycle'
 import {
+  getLoginItemStatus,
+  LOGIN_LAUNCH_FLAG,
+  setLoginItemEnabled,
+} from '../../loginItem'
+import {
   discardSaveRecovery,
   listSaveRecovery,
   stageSaveRecovery,
@@ -54,6 +59,7 @@ import {
 } from '../../storage/providers/markdown/watcher'
 import { store } from '../../store'
 import { runTasksCleanupWithUndo, undoTasksCleanup } from '../../tasks'
+import { syncTray } from '../../tray'
 import {
   checkForUpdatesFromMenu,
   installDownloadedUpdate,
@@ -212,6 +218,25 @@ export function registerSystemHandlers() {
     return true
   })
 
+  ipcMain.handle('system:login-item-status', () => getLoginItemStatus())
+
+  ipcMain.handle('system:login-item-set', (_, enabled: boolean) =>
+    setLoginItemEnabled(enabled === true))
+
+  ipcMain.handle('system:close-to-tray-set', (_, enabled: boolean) => {
+    const previous = store.preferences.get('general.closeToTray') === true
+    store.preferences.set('general.closeToTray', enabled === true)
+    try {
+      syncTray()
+    }
+    catch (error) {
+      // Трей не создался: настройка не должна расходиться с состоянием.
+      store.preferences.set('general.closeToTray', previous)
+      throw error
+    }
+    return true
+  })
+
   ipcMain.handle('system:currency-rates', () => {
     return getCurrencyRates()
   })
@@ -278,7 +303,11 @@ export function registerSystemHandlers() {
 
   ipcMain.handle('system:reload', () => {
     return requestLifecycleAction(() => {
-      app.relaunch()
+      // Без флага автозапуска: после скрытого запуска перезапуск должен
+      // открыть обычное окно.
+      app.relaunch({
+        args: process.argv.slice(1).filter(arg => arg !== LOGIN_LAUNCH_FLAG),
+      })
       app.quit()
     })
   })
